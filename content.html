@@ -29,6 +29,8 @@
 
     <script defer src="visual-editor.js"></script>
 
+    <script defer src="appliances.js"></script>
+
 </head>
 
 <body>
@@ -104,6 +106,49 @@
                 <div id="sections"></div>
 
             </section>
+
+            <!-- APPLIANCE MANAGEMENT -->
+
+            <section class="panel"
+                     id="appliance-management">
+
+                <h2>Appliance Management</h2>
+
+                <p>
+                    Create and manage individual appliance
+                    guides for the selected property.
+                </p>
+
+                <div class="toolbar">
+
+                    <button type="button"
+                            id="add-appliance">
+
+                        + Add Appliance
+
+                    </button>
+
+                    <button type="button"
+                            class="secondary"
+                            id="refresh-appliances">
+
+                        Refresh
+
+                    </button>
+
+                </div>
+
+                <p id="appliance-status"
+                   role="status"></p>
+
+                <div id="appliance-list"></div>
+
+                <div id="appliance-editor"
+                     hidden></div>
+
+            </section>
+
+            <!-- END APPLIANCE MANAGEMENT -->
 
             <section class="panel">
 
