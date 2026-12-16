@@ -10,6 +10,15 @@ const token = new URLSearchParams(location.hash.slice(1)).get('g');
 let portal;
 let tab = 'home';
 let busy = false;
+let confirming = false;
+let arrivalStarted = false;
+let confirmationDialog = null;
+
+const arrivalKeys = [
+    'key-collection',
+    'directions',
+    'check-in'
+];
 
 const el = (tag, text, cls) => {
     const n = document.createElement(tag);
@@ -27,7 +36,6 @@ function link(label, url) {
         }
 
         const a = el('a', label, 'action');
-
         a.href = u.href;
         a.rel = 'noopener noreferrer';
 
@@ -36,7 +44,6 @@ function link(label, url) {
         }
 
         return a;
-
     } catch {
         return null;
     }
@@ -66,7 +73,6 @@ function image(root, url, alt) {
         i.referrerPolicy = 'no-referrer';
 
         root.append(i);
-
     } catch {}
 }
 
@@ -88,6 +94,52 @@ function date(s) {
 
 function phone(s) {
     return String(s || '').replace(/[^+\d]/g, '');
+}
+
+function isExpired(data) {
+    if (owner || !data?.expires_at) return false;
+
+    const expiry = Date.parse(data.expires_at);
+
+    return Number.isFinite(expiry) &&
+        Date.now() >= expiry;
+}
+
+function hasCheckedIn() {
+    return owner || [
+        'confirmed',
+        'issue_reported'
+    ].includes(portal?.guest?.check_in_status);
+}
+
+function styledButton(label, callback, secondary = false) {
+    const b = el('button', label);
+
+    b.type = 'button';
+    b.style.display = 'block';
+    b.style.width = '100%';
+    b.style.padding = '14px 16px';
+    b.style.margin = '8px 0';
+    b.style.borderRadius = '10px';
+    b.style.fontWeight = '600';
+    b.style.cursor = 'pointer';
+    b.style.whiteSpace = 'normal';
+
+    b.style.background = secondary
+        ? '#F4EFE6'
+        : '#0F2B26';
+
+    b.style.color = secondary
+        ? '#0F2B26'
+        : '#D4AF37';
+
+    b.style.border = secondary
+        ? '1px solid #0F2B26'
+        : '1px solid #D4AF37';
+
+    b.onclick = callback;
+
+    return b;
 }
 
 function contact(root) {
@@ -113,15 +165,17 @@ function contact(root) {
     }
 
     if (!p && !h.email) {
-        root.append(
-            el(
-                'p',
-                'Host contact details are not yet configured.',
-                'muted'
-            )
+        addLink(
+            root,
+            'Contact RSAinn',
+            'https://wa.me/27678908034'
         );
     }
 }
+
+/* =========================================
+   STANDARD PORTAL SECTIONS
+   ========================================= */
 
 function section(s) {
     const d = el('details');
@@ -185,7 +239,6 @@ function section(s) {
                     );
 
                     b.textContent = 'Copied';
-
                 } catch {
                     b.textContent = 'Copy manually';
                 }
@@ -202,7 +255,10 @@ function section(s) {
     if (s.section_key === 'directions') {
         d.append(el('p', p.address));
 
-        if (p.directions_url) {
+        if (
+            p.directions_url &&
+            p.directions_url !== s.action_url
+        ) {
             addLink(
                 d,
                 'Open directions',
@@ -278,20 +334,742 @@ function section(s) {
     return d;
 }
 
-function isExpired(data) {
-    if (owner || !data?.expires_at) return false;
+/* =========================================
+   BOOKING DATES
+   ========================================= */
 
-    const expiry = Date.parse(data.expires_at);
+function bookingDates(g) {
+    const dates = el('div', null, 'dates');
 
-    return Number.isFinite(expiry) &&
-        Date.now() >= expiry;
+    for (
+        const [label, d, t] of [
+            [
+                'Check-in',
+                g.check_in_date,
+                g.check_in_time
+            ],
+            [
+                'Check-out',
+                g.check_out_date,
+                g.check_out_time
+            ]
+        ]
+    ) {
+        const box = el('div');
+
+        box.append(
+            el('small', label),
+            el('strong', date(d)),
+            el('small', (t || '').slice(0, 5))
+        );
+
+        dates.append(box);
+    }
+
+    return dates;
 }
+
+/* =========================================
+   PRE-CHECK-IN ARRIVAL EXPERIENCE
+   ========================================= */
+
+function startArrival() {
+    if (!portal) return;
+
+    if (isExpired(portal)) {
+        showExpiredPortal();
+        return;
+    }
+
+    arrivalStarted = true;
+    tab = 'stay';
+
+    render();
+
+    window.scrollTo(0, 0);
+
+    const first = document.getElementById(
+        'section-key-collection'
+    );
+
+    if (first) first.open = true;
+}
+
+function renderArrival() {
+    if (!portal) return;
+
+    main.replaceChildren();
+    nav.replaceChildren();
+    nav.hidden = true;
+
+    const g = portal.guest;
+    const p = portal.property;
+
+    if (!arrivalStarted) {
+        main.append(
+            el('h1', 'Welcome, ' + g.first_name),
+            el('p', p.name)
+        );
+
+        const hero = el('article', null, 'panel');
+
+        if (portal.gallery?.[0]) {
+            image(
+                hero,
+                portal.gallery[0].image_url,
+                portal.gallery[0].title
+            );
+        }
+
+        for (
+            const s of portal.sections.filter(
+                s =>
+                    s.tab === 'home' &&
+                    s.section_key === 'welcome'
+            )
+        ) {
+            if (s.image_url) {
+                image(hero, s.image_url, s.title);
+            }
+
+            for (const a of s.photos || []) {
+                image(hero, a.url, a.caption);
+
+                if (a.caption) {
+                    hero.append(el('p', a.caption));
+                }
+            }
+        }
+
+        hero.append(
+            el('h2', 'Your coastal getaway awaits'),
+
+            el(
+                'p',
+                g.personalised_message ||
+                'Welcome to RSAinn. We look forward to welcoming you to the beautiful South Coast.'
+            ),
+
+            bookingDates(g),
+
+            el(
+                'p',
+                'Follow your arrival journey for key collection, directions and parking instructions.'
+            ),
+
+            styledButton(
+                'Start your journey →',
+                startArrival
+            )
+        );
+
+        main.append(hero);
+
+    } else {
+        main.append(
+            el('h1', 'Your arrival journey'),
+
+            el(
+                'p',
+                'Follow the instructions below to collect your keys and arrive safely at your accommodation.'
+            )
+        );
+
+        const arrivalSections = arrivalKeys
+            .map(key =>
+                portal.sections.find(
+                    s =>
+                        s.tab === 'stay' &&
+                        s.section_key === key
+                )
+            )
+            .filter(Boolean);
+
+        for (const s of arrivalSections) {
+            const d = section(s);
+
+            const nextIndex =
+                arrivalSections.indexOf(s) + 1;
+
+            const next =
+                arrivalSections[nextIndex];
+
+            if (next) {
+                d.append(
+                    styledButton(
+                        'Continue →',
+                        () => {
+                            d.open = false;
+
+                            const target =
+                                document.getElementById(
+                                    'section-' +
+                                    next.section_key
+                                );
+
+                            if (target) {
+                                target.open = true;
+
+                                target.scrollIntoView({
+                                    behavior: 'smooth',
+                                    block: 'start'
+                                });
+                            }
+                        }
+                    )
+                );
+            }
+
+            main.append(d);
+        }
+
+        const confirmation = el(
+            'article',
+            null,
+            'panel'
+        );
+
+        confirmation.append(
+            el('h2', 'Ready to settle in?'),
+
+            el(
+                'p',
+                'Once you have arrived at your accommodation, please confirm your check-in to unlock your full guest portal.'
+            ),
+
+            styledButton(
+                'Confirm your check-in',
+                showCheckInConfirmation
+            )
+        );
+
+        main.append(confirmation);
+
+        main.append(
+            styledButton(
+                'Back to welcome',
+                () => {
+                    arrivalStarted = false;
+                    tab = 'home';
+                    render();
+                    window.scrollTo(0, 0);
+                },
+                true
+            )
+        );
+    }
+
+    /* Host and emergency assistance remain available. */
+
+    const assistance = el('article', null, 'panel');
+
+    assistance.append(
+        el('h2', 'Need assistance?')
+    );
+
+    contact(assistance);
+
+    main.append(assistance);
+
+    for (
+        const s of portal.sections.filter(
+            s =>
+                [
+                    'emergency',
+                    'emergency-info',
+                    'emergency-information'
+                ].includes(s.section_key)
+        )
+    ) {
+        main.append(section(s));
+    }
+
+    const promo = el('article', null, 'promo');
+
+    addLink(
+        promo,
+        'Visit rsainn.co.za',
+        'https://rsainn.co.za'
+    );
+
+    main.append(promo);
+}
+
+/* =========================================
+   CHECK-IN CONFIRMATION POP-UP
+   ========================================= */
+
+function closeConfirmation() {
+    if (confirmationDialog) {
+        confirmationDialog.remove();
+        confirmationDialog = null;
+    }
+}
+
+function showCheckInConfirmation() {
+    if (!portal || hasCheckedIn()) return;
+
+    if (isExpired(portal)) {
+        showExpiredPortal();
+        return;
+    }
+
+    if (confirmationDialog) return;
+
+    const dialog = el('dialog');
+
+    confirmationDialog = dialog;
+
+    dialog.setAttribute(
+        'aria-label',
+        'Confirm your check-in'
+    );
+
+    Object.assign(dialog.style, {
+        width: 'calc(100% - 32px)',
+        maxWidth: '440px',
+        maxHeight: '85vh',
+        overflowY: 'auto',
+        padding: '24px',
+        borderRadius: '18px',
+        border: '1px solid #D4AF37',
+        background: '#F4EFE6',
+        color: '#0F2B26',
+        boxSizing: 'border-box',
+        textAlign: 'center',
+        boxShadow: '0 10px 50px rgba(0,0,0,.35)'
+    });
+
+    const brand = el('h2', 'RSAinn');
+
+    brand.style.color = '#D4AF37';
+    brand.style.fontSize = '30px';
+
+    const heading = el(
+        'h2',
+        'Have you settled in?'
+    );
+
+    const description = el(
+        'p',
+        'Please confirm that you have arrived safely and that everything is in order at your accommodation.'
+    );
+
+    const actions = el('div');
+
+    const feedback = el('p');
+
+    feedback.setAttribute('role', 'status');
+    feedback.style.color = '#8C1D18';
+
+    const successButton = styledButton(
+        '✓ Checked in – Everything is in order',
+        () => submitCheckIn(
+            'confirmed',
+            null,
+            dialog,
+            feedback
+        )
+    );
+
+    const issueButton = styledButton(
+        'Report an issue',
+        () => showIssueForm(
+            dialog,
+            actions,
+            feedback
+        ),
+        true
+    );
+
+    const cancelButton = styledButton(
+        'Not yet – Continue arrival',
+        () => {
+            if (!confirming) closeConfirmation();
+        },
+        true
+    );
+
+    actions.append(
+        successButton,
+        issueButton,
+        cancelButton
+    );
+
+    dialog.append(
+        brand,
+        heading,
+        description,
+        actions,
+        feedback
+    );
+
+    dialog.addEventListener('cancel', event => {
+        event.preventDefault();
+
+        if (!confirming) {
+            closeConfirmation();
+        }
+    });
+
+    document.body.append(dialog);
+
+    dialog.showModal();
+}
+
+/* =========================================
+   REPORT AN ARRIVAL ISSUE
+   ========================================= */
+
+function showIssueForm(dialog, actions, feedback) {
+    if (confirming) return;
+
+    actions.replaceChildren();
+
+    feedback.textContent = '';
+
+    const heading = el(
+        'h3',
+        'How can we assist?'
+    );
+
+    const description = el(
+        'p',
+        'Please tell us if anything is missing, damaged or not working correctly.'
+    );
+
+    const issue = el('textarea');
+
+    issue.placeholder =
+        'Describe the issue here (optional)';
+
+    issue.setAttribute(
+        'aria-label',
+        'Describe your arrival issue'
+    );
+
+    issue.maxLength = 2000;
+    issue.rows = 5;
+
+    Object.assign(issue.style, {
+        width: '100%',
+        padding: '12px',
+        border: '1px solid #0F2B26',
+        borderRadius: '10px',
+        boxSizing: 'border-box',
+        fontSize: '16px',
+        background: '#ffffff',
+        color: '#0F2B26'
+    });
+
+    actions.append(
+        heading,
+        description,
+        issue,
+
+        styledButton(
+            'Save issue and continue',
+            () => submitCheckIn(
+                'issue_reported',
+                issue.value,
+                dialog,
+                feedback
+            )
+        ),
+
+        styledButton(
+            'Back',
+            () => {
+                closeConfirmation();
+                showCheckInConfirmation();
+            },
+            true
+        )
+    );
+
+    issue.focus();
+}
+
+/* =========================================
+   SAVE CHECK-IN CONFIRMATION TO SUPABASE
+   ========================================= */
+
+async function submitCheckIn(
+    status,
+    issue,
+    dialog,
+    feedback
+) {
+    if (
+        confirming ||
+        owner ||
+        !portal ||
+        hasCheckedIn()
+    ) return;
+
+    if (isExpired(portal)) {
+        showExpiredPortal();
+        return;
+    }
+
+    if (busy) {
+        feedback.textContent =
+            'The portal is updating. Please try again in a moment.';
+
+        return;
+    }
+
+    confirming = true;
+
+    const buttons = [
+        ...dialog.querySelectorAll('button')
+    ];
+
+    for (const b of buttons) {
+        b.disabled = true;
+    }
+
+    feedback.textContent =
+        'Saving your check-in confirmation...';
+
+    try {
+        const result = check(
+            await db.rpc(
+                'confirm_guest_check_in',
+                {
+                    p_token: token,
+                    p_status: status,
+                    p_issue: issue || null
+                }
+            )
+        );
+
+        if (!result?.success) {
+            const message =
+                result?.message ||
+                'Unable to confirm your check-in.';
+
+            if (
+                message ===
+                    'Your guest portal has expired.' ||
+                message ===
+                    'This guest link is unavailable.'
+            ) {
+                closeConfirmation();
+                fail(message);
+                return;
+            }
+
+            throw Error(message);
+        }
+
+        if (
+            !portal ||
+            isExpired(portal)
+        ) {
+            closeConfirmation();
+            await load();
+            return;
+        }
+
+        if (
+            ![
+                'confirmed',
+                'issue_reported'
+            ].includes(result.check_in_status)
+        ) {
+            throw Error(
+                'Unable to verify your check-in status.'
+            );
+        }
+
+        portal.guest.check_in_status =
+            result.check_in_status;
+
+        portal.guest.check_in_confirmed_at =
+            result.check_in_confirmed_at;
+
+        arrivalStarted = false;
+        tab = 'home';
+
+        closeConfirmation();
+
+        render();
+
+        window.scrollTo(0, 0);
+
+        showCheckInSuccess(
+            result.check_in_status,
+            result.already_confirmed ? null : issue
+        );
+
+    } catch (error) {
+        console.warn(
+            'Check-in confirmation failed:',
+            error
+        );
+
+        if (feedback.isConnected) {
+            feedback.textContent =
+                'Your confirmation could not be saved. Please try again or contact your host.';
+        }
+
+    } finally {
+        confirming = false;
+
+        for (const b of buttons) {
+            b.disabled = false;
+        }
+    }
+}
+
+/* =========================================
+   CHECK-IN SUCCESS MESSAGE
+   ========================================= */
+
+function showCheckInSuccess(status, issue) {
+    if (!portal || isExpired(portal)) return;
+
+    closeConfirmation();
+
+    const dialog = el('dialog');
+
+    confirmationDialog = dialog;
+
+    dialog.setAttribute(
+        'aria-label',
+        'Check-in complete'
+    );
+
+    Object.assign(dialog.style, {
+        width: 'calc(100% - 32px)',
+        maxWidth: '440px',
+        maxHeight: '85vh',
+        overflowY: 'auto',
+        padding: '24px',
+        borderRadius: '18px',
+        border: '1px solid #D4AF37',
+        background: '#F4EFE6',
+        color: '#0F2B26',
+        boxSizing: 'border-box',
+        textAlign: 'center'
+    });
+
+    const brand = el('h2', 'RSAinn');
+
+    brand.style.color = '#D4AF37';
+
+    dialog.append(brand);
+
+    if (status === 'issue_reported') {
+        dialog.append(
+            el('h2', 'Your issue has been recorded'),
+
+            el(
+                'p',
+                'Your full guest portal is now available. Please contact your host on WhatsApp if you require assistance.'
+            )
+        );
+
+        let number = phone(
+            portal.host?.phone
+        );
+
+        if (
+            /^0[0-9]{9}$/.test(number)
+        ) {
+            number = '+27' + number.slice(1);
+        }
+
+        if (
+            !/^\+[0-9]{7,15}$/.test(number)
+        ) {
+            number = '+27678908034';
+        }
+
+        const message = [
+            'Hi, I have checked in at ' +
+                portal.property.name + '.',
+
+            'Guest: ' +
+                portal.guest.first_name,
+
+            issue
+                ? 'Issue: ' + issue
+                : 'I require assistance with my accommodation.'
+        ].join('\n\n');
+
+        addLink(
+            dialog,
+            'Contact host on WhatsApp',
+            'https://wa.me/' +
+                number.slice(1) +
+                '?text=' +
+                encodeURIComponent(message)
+        );
+
+    } else {
+        const tick = el('p', '✓');
+
+        tick.style.fontSize = '48px';
+        tick.style.color = '#1E433B';
+
+        dialog.append(
+            tick,
+
+            el('h2', "You're checked in!"),
+
+            el(
+                'p',
+                'Make yourself at home and enjoy your stay on the beautiful South Coast.'
+            ),
+
+            el(
+                'p',
+                'Your full guest portal is now available for the duration of your stay.'
+            )
+        );
+    }
+
+    dialog.append(
+        styledButton(
+            'Explore your guest portal →',
+            () => {
+                closeConfirmation();
+
+                if (portal && !isExpired(portal)) {
+                    tab = 'home';
+                    render();
+                    window.scrollTo(0, 0);
+                }
+            }
+        )
+    );
+
+    dialog.addEventListener('cancel', event => {
+        event.preventDefault();
+        closeConfirmation();
+    });
+
+    document.body.append(dialog);
+
+    dialog.showModal();
+}
+
+/* =========================================
+   PORTAL NAVIGATION
+   ========================================= */
 
 function go(t, key) {
     if (!portal) return;
 
     if (isExpired(portal)) {
         showExpiredPortal();
+        return;
+    }
+
+    if (!hasCheckedIn()) {
+        startArrival();
         return;
     }
 
@@ -313,6 +1091,10 @@ function go(t, key) {
     }
 }
 
+/* =========================================
+   FULL GUEST PORTAL
+   ========================================= */
+
 function render() {
     if (!portal) return;
 
@@ -322,6 +1104,11 @@ function render() {
     }
 
     document.title = 'Guest Portal | RSAinn';
+
+    if (!hasCheckedIn()) {
+        renderArrival();
+        return;
+    }
 
     main.replaceChildren();
     nav.replaceChildren();
@@ -352,6 +1139,18 @@ function render() {
             el('h1', 'Welcome, ' + g.first_name),
             el('p', p.name)
         );
+
+        if (!owner) {
+            const status = el(
+                'p',
+                '✓ Checked in – Enjoy your stay'
+            );
+
+            status.style.color = '#1E433B';
+            status.style.fontWeight = '600';
+
+            main.append(status);
+        }
 
         const hero = el('article');
 
@@ -386,41 +1185,16 @@ function render() {
 
         hero.append(
             el('h2', 'Your coastal getaway awaits'),
+
             el(
                 'p',
                 g.personalised_message ||
                 'Welcome to RSAinn. Enjoy your stay on the South Coast.'
-            )
+            ),
+
+            bookingDates(g)
         );
 
-        const dates = el('div', null, 'dates');
-
-        for (
-            const [label, d, t] of [
-                [
-                    'Check-in',
-                    g.check_in_date,
-                    g.check_in_time
-                ],
-                [
-                    'Check-out',
-                    g.check_out_date,
-                    g.check_out_time
-                ]
-            ]
-        ) {
-            const box = el('div');
-
-            box.append(
-                el('small', label),
-                el('strong', date(d)),
-                el('small', (t || '').slice(0, 5))
-            );
-
-            dates.append(box);
-        }
-
-        hero.append(dates);
         main.append(hero);
 
         const grid = el('div', null, 'grid');
@@ -530,6 +1304,10 @@ function render() {
     }
 }
 
+/* =========================================
+   PERMANENT STAFF PREVIEW
+   ========================================= */
+
 async function preview() {
     const user = check(
         await db.auth.getUser()
@@ -586,6 +1364,7 @@ async function preview() {
             first_name: 'Sample guest',
             check_in_time: p.check_in_time,
             check_out_time: p.check_out_time,
+            check_in_status: 'confirmed',
             personalised_message:
                 'This is your permanent staff preview.'
         },
@@ -607,8 +1386,11 @@ async function preview() {
    ========================================= */
 
 function showExpiredPortal() {
+    closeConfirmation();
+
     portal = null;
     tab = 'home';
+    arrivalStarted = false;
 
     nav.hidden = true;
     nav.replaceChildren();
@@ -716,10 +1498,12 @@ function showExpiredPortal() {
 }
 
 /* =========================================
-   PORTAL ERROR AND EXPIRY HANDLING
+   ERROR HANDLING
    ========================================= */
 
 function fail(message) {
+    closeConfirmation();
+
     if (
         !owner &&
         message === 'Your guest portal has expired.'
@@ -748,11 +1532,11 @@ function fail(message) {
 }
 
 /* =========================================
-   LOAD GUEST PORTAL
+   LOAD AND UPDATE GUEST PORTAL
    ========================================= */
 
 async function load() {
-    if (busy) return;
+    if (busy || confirming) return;
 
     busy = true;
 
@@ -820,7 +1604,6 @@ async function load() {
             }
         }
 
-        // Recheck expiry after loading photographs.
         if (isExpired(data)) {
             showExpiredPortal();
             return;
@@ -834,7 +1617,20 @@ async function load() {
                 ...main.querySelectorAll('details[open]')
             ].map(d => d.id);
 
+            const previouslyCheckedIn =
+                hasCheckedIn();
+
             portal = data;
+
+            if (
+                !previouslyCheckedIn &&
+                hasCheckedIn()
+            ) {
+                closeConfirmation();
+
+                arrivalStarted = false;
+                tab = 'home';
+            }
 
             render();
 
@@ -972,31 +1768,27 @@ async function resolveMedia(data) {
 }
 
 /* =========================================
-   AUTOMATIC UPDATES AND EXPIRY MONITORING
+   AUTOMATIC UPDATES AND EXPIRY
    ========================================= */
 
-// Initial portal load.
 load();
 
-// Refresh portal content every 15 seconds.
 setInterval(() => {
     if (isExpired(portal)) {
         showExpiredPortal();
     }
 
-    if (!document.hidden) {
+    if (!document.hidden && !confirming) {
         load();
     }
 }, 15000);
 
-// Check expiry every second while the page is open.
 setInterval(() => {
     if (isExpired(portal)) {
         showExpiredPortal();
     }
 }, 1000);
 
-// Refresh when the guest returns to the page.
 document.addEventListener(
     'visibilitychange',
     () => {
@@ -1005,12 +1797,13 @@ document.addEventListener(
                 showExpiredPortal();
             }
 
-            load();
+            if (!confirming) {
+                load();
+            }
         }
     }
 );
 
-// Reload when the personalised guest token changes.
 window.addEventListener(
     'hashchange',
     () => location.reload()
