@@ -184,3 +184,44 @@ dialog.gallery-viewer[open] {
         right: 24px;
     }
 }
+/* RSAinn Gallery Layout Override */
+
+#main .gallery-photos {
+    display: grid !important;
+    grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+    gap: 6px !important;
+    width: 100%;
+}
+
+#main .gallery-photos > button,
+#main .gallery-photos > figure {
+    display: block !important;
+    position: relative;
+    width: 100% !important;
+    min-width: 0;
+    aspect-ratio: 1 / 1;
+    padding: 0 !important;
+    margin: 0 !important;
+    overflow: hidden;
+    border: none;
+    border-radius: 6px;
+}
+
+#main .gallery-photos img {
+    width: 100% !important;
+    height: 100% !important;
+    aspect-ratio: 1 / 1;
+    object-fit: cover !important;
+    border-radius: 0 !important;
+}
+
+#main .gallery-photos figcaption {
+    display: none;
+}
+
+@media (min-width: 600px) {
+    #main .gallery-photos {
+        grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
+        gap: 10px !important;
+    }
+}
