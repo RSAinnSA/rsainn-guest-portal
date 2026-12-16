@@ -1,4 +1,3 @@
-
 'use strict';
 
 const main = document.getElementById('main');
@@ -13,6 +12,10 @@ let busy = false;
 let confirming = false;
 let arrivalStarted = false;
 let confirmationDialog = null;
+let rawSnapshot = '';
+const mediaCache = new Map();
+let mediaGeneration = 0;
+
 
 const arrivalKeys = [
     'key-collection',
@@ -56,24 +59,110 @@ function addLink(root, label, url) {
 
 function image(root, url, alt) {
     if (!url) return;
-
+    if (url.startsWith('private:')) {
+        const i = el('img');
+        i.dataset.mediaPath = url.slice(8);
+        i.alt = alt || '';
+        i.loading = 'lazy';
+        i.referrerPolicy = 'no-referrer';
+        i.hidden = true;
+        root.append(i);
+        return;
+    }
     try {
         const u = new URL(url, location.href);
-
-        if (
-            u.protocol !== 'https:' &&
-            u.origin !== location.origin
-        ) return;
-
+        if (u.protocol !== 'https:' && u.origin !== location.origin) return;
         const i = el('img');
-
         i.src = u.href;
         i.alt = alt || '';
         i.loading = 'lazy';
         i.referrerPolicy = 'no-referrer';
-
         root.append(i);
     } catch {}
+}
+
+function bindMedia(root, scope, key, photoAnchor = null) {
+    let running = false;
+    let complete = false;
+    const hydrate = async () => {
+        if (running || complete || !root.isConnected || !portal) return;
+        running = true;
+        const generation = mediaGeneration;
+        const data = portal;
+        try {
+            const result = await resolveMedia(data, scope, key);
+            if (!root.isConnected || generation !== mediaGeneration || !portal || isExpired(portal)) return;
+            for (const img of root.querySelectorAll('img[data-media-path]')) {
+                const url = result.urls[img.dataset.mediaPath];
+                if (url) {
+                    img.addEventListener('error', async () => {
+                        if (!img.isConnected || !portal || isExpired(portal)) return;
+                        try {
+                            mediaCache.delete(scope + ':' + (key || ''));
+                            const fresh = await resolveMedia(portal, scope, key);
+                            if (img.isConnected && generation === mediaGeneration && fresh.urls[img.dataset.mediaPath]) img.src = fresh.urls[img.dataset.mediaPath];
+                        } catch {}
+                    }, {once:true});
+                    img.src = url; img.hidden = false;
+                }
+            }
+            if (photoAnchor) {
+                for (const r of result.extra || []) {
+                    const url = result.urls[r.storage_path];
+                    if (!url) continue;
+                    const figure = el('div');
+                    image(figure, url, r.caption);
+                    const photo = figure.querySelector('img');
+                    if (photo) photo.loading = 'eager';
+                    if (r.caption) figure.append(el('p', r.caption));
+                    photoAnchor.append(figure);
+                }
+            }
+            complete = true;
+        } catch (e) {
+            console.warn('Selected media unavailable', e);
+            if (root.isConnected && generation === mediaGeneration) {
+                const retry = styledButton('Retry photographs', () => { retry.remove(); hydrate(); }, true);
+                root.append(retry);
+            }
+        } finally { running = false; }
+    };
+    if (root.tagName === 'DETAILS') {
+        root.addEventListener('toggle', () => { if (root.open) hydrate(); });
+    } else {
+        queueMicrotask(hydrate);
+    }
+}
+
+function welcomeImage(root) {
+    const s = portal.sections.find(s => s.tab === 'home' && s.section_key === 'welcome');
+    if (!s?.image_url) return;
+    const frame = el('div');
+    image(frame, s.image_url, s.title);
+    root.append(frame);
+    bindMedia(frame, 'section', s.section_key);
+}
+
+function galleryPanel() {
+    const d = el('details');
+    d.id = 'section-gallery';
+    const s = portal.sections.find(s => s.tab === 'home' && s.section_key === 'gallery');
+    d.append(el('summary', s?.title || 'Property Gallery'));
+    if (s?.subtitle) d.append(el('p', s.subtitle));
+    if (s?.content) d.append(el('p', s.content));
+    let built = false;
+    d.addEventListener('toggle', () => {
+        if (!d.open || built) return;
+        built = true;
+        for (const a of portal.gallery || []) {
+            const c = el('article');
+            image(c, a.image_url, a.title);
+            if (a.caption) c.append(el('p', a.caption));
+            d.append(c);
+        }
+    });
+    bindMedia(d, 'gallery');
+    return d;
 }
 
 function check(r) {
@@ -196,13 +285,9 @@ function section(s) {
         d.append(el('p', s.content));
     }
 
-    for (const a of s.photos || []) {
-        image(d, a.url, a.caption);
-
-        if (a.caption) {
-            d.append(el('p', a.caption));
-        }
-    }
+    const photoAnchor = el('div');
+    d.append(photoAnchor);
+    bindMedia(d, 'section', s.section_key, photoAnchor);
 
     if (s.action_url) {
         addLink(
@@ -413,33 +498,7 @@ function renderArrival() {
 
         const hero = el('article', null, 'panel');
 
-        if (portal.gallery?.[0]) {
-            image(
-                hero,
-                portal.gallery[0].image_url,
-                portal.gallery[0].title
-            );
-        }
-
-        for (
-            const s of portal.sections.filter(
-                s =>
-                    s.tab === 'home' &&
-                    s.section_key === 'welcome'
-            )
-        ) {
-            if (s.image_url) {
-                image(hero, s.image_url, s.title);
-            }
-
-            for (const a of s.photos || []) {
-                image(hero, a.url, a.caption);
-
-                if (a.caption) {
-                    hero.append(el('p', a.caption));
-                }
-            }
-        }
+        welcomeImage(hero);
 
         hero.append(
             el('h2', 'Your coastal getaway awaits'),
@@ -889,6 +948,7 @@ async function submitCheckIn(
         portal.guest.check_in_confirmed_at =
             result.check_in_confirmed_at;
 
+        rawSnapshot = JSON.stringify(portal);
         arrivalStarted = false;
         tab = 'home';
 
@@ -1154,34 +1214,7 @@ function render() {
 
         const hero = el('article');
 
-        if (portal.gallery?.[0]) {
-            image(
-                hero,
-                portal.gallery[0].image_url,
-                portal.gallery[0].title
-            );
-        }
-
-        for (
-            const s of portal.sections.filter(
-                s =>
-                    s.tab === 'home' &&
-                    ['welcome', 'gallery', 'website']
-                        .includes(s.section_key)
-            )
-        ) {
-            if (s.image_url) {
-                image(hero, s.image_url, s.title);
-            }
-
-            for (const a of s.photos || []) {
-                image(hero, a.url, a.caption);
-
-                if (a.caption) {
-                    hero.append(el('p', a.caption));
-                }
-            }
-        }
+        welcomeImage(hero);
 
         hero.append(
             el('h2', 'Your coastal getaway awaits'),
@@ -1218,27 +1251,13 @@ function render() {
 
         main.append(grid);
 
-        if (portal.gallery?.length) {
-            main.append(el('h2', 'Property gallery'));
-
-            for (const a of portal.gallery) {
-                const c = el('article');
-
-                image(c, a.image_url, a.title);
-
-                if (a.caption) {
-                    c.append(el('p', a.caption));
-                }
-
-                main.append(c);
-            }
-        }
+        if (portal.gallery?.length) main.append(galleryPanel());
 
         for (
             const s of portal.sections.filter(
                 s =>
                     s.tab === 'home' &&
-                    !['welcome', 'gallery', 'website']
+                    !['welcome', 'gallery']
                         .includes(s.section_key)
             )
         ) {
@@ -1389,6 +1408,9 @@ function showExpiredPortal() {
     closeConfirmation();
 
     portal = null;
+    rawSnapshot = '';
+    mediaGeneration++;
+    mediaCache.clear();
     tab = 'home';
     arrivalStarted = false;
 
@@ -1513,6 +1535,9 @@ function fail(message) {
     }
 
     portal = null;
+    rawSnapshot = '';
+    mediaGeneration++;
+    mediaCache.clear();
 
     nav.hidden = true;
     nav.replaceChildren();
@@ -1576,43 +1601,11 @@ async function load() {
             return;
         }
 
-        try {
-            await resolveMedia(data);
-
-        } catch (mediaError) {
-            console.warn(
-                'Portal media could not be loaded:',
-                mediaError
-            );
-
-            for (
-                const r of [
-                    ...(data.sections || []),
-                    ...(data.gallery || []),
-                    ...(data.attractions || [])
-                ]
-            ) {
-                if (
-                    r.image_url?.startsWith('private:')
-                ) {
-                    r.image_url = null;
-                }
-            }
-
-            for (const s of data.sections || []) {
-                s.photos = [];
-            }
-        }
-
-        if (isExpired(data)) {
-            showExpiredPortal();
-            return;
-        }
-
-        if (
-            JSON.stringify(data) !==
-            JSON.stringify(portal)
-        ) {
+        const snapshot = JSON.stringify(data);
+        if (snapshot !== rawSnapshot || !portal) {
+            rawSnapshot = snapshot;
+            mediaGeneration++;
+            mediaCache.clear();
             const open = [
                 ...main.querySelectorAll('details[open]')
             ].map(d => d.id);
@@ -1651,6 +1644,8 @@ async function load() {
             return;
         }
 
+        if (portal) return; // Keep the last valid view during transient network errors.
+
         fail(
             owner
                 ? 'Unable to open staff preview. Sign in and try again.'
@@ -1666,105 +1661,43 @@ async function load() {
    PRIVATE MEDIA RETRIEVAL
    ========================================= */
 
-async function resolveMedia(data) {
-    let urls = {};
-    let extra = [];
-
+async function resolveMedia(data, scope, key) {
+    const cacheKey = scope + ':' + (key || '');
+    const cached = mediaCache.get(cacheKey);
+    if (cached && cached.until > Date.now()) return cached.result;
+    const generation = mediaGeneration;
+    let urls = {}, extra = [];
     if (owner) {
-        const ids = data.sections.map(s => s.id);
-
-        if (ids.length) {
-            extra = check(
-                await db
-                    .from('section_images')
-                    .select('*')
-                    .in('section_id', ids)
-                    .eq('visible', true)
-                    .order('sort_order')
-            ).map(
-                r => ({
-                    ...r,
-                    section_key:
-                        data.sections.find(
-                            s => s.id === r.section_id
-                        )?.section_key
-                })
-            );
+        const selected = scope === 'section'
+            ? data.sections.filter(s => s.section_key === key) : [];
+        if (selected.length) {
+            extra = check(await db.from('section_images').select('*')
+                .in('section_id', selected.map(s => s.id))
+                .eq('visible', true).order('sort_order'));
         }
-
-        const paths = [
-            ...data.sections,
-            ...data.gallery,
-            ...data.attractions
-        ]
-            .map(r => r.image_url)
-            .filter(u => u?.startsWith('private:'))
-            .map(u => u.slice(8))
-            .concat(
-                extra.map(r => r.storage_path)
-            );
-
-        for (const path of new Set(paths)) {
-            const r = await db.storage
-                .from('portal-media')
-                .createSignedUrl(path, 120);
-
-            if (r.data) {
-                urls[path] = r.data.signedUrl;
-            }
+        const cats = {beaches:['beach','beaches'],restaurants:['restaurant','restaurants'],activities:['activity','activities'],attractions:['attraction','attractions'],shopping:['shopping','shop']};
+        const rows = scope === 'gallery' ? data.gallery : [
+            ...selected, ...data.attractions.filter(a => (cats[key] || []).includes(String(a.category).toLowerCase()))
+        ];
+        const paths = [...new Set(rows.map(r => r.image_url).filter(u => u?.startsWith('private:')).map(u => u.slice(8)).concat(extra.map(r => r.storage_path)))];
+        for (let n = 0; n < paths.length; n += 100) {
+            const signed = check(await db.storage.from('portal-media').createSignedUrls(paths.slice(n,n+100),120));
+            for (const item of signed || []) if (item.path && item.signedUrl && !item.error) urls[item.path] = item.signedUrl;
         }
-
     } else {
-        const r = await fetch(
-            RSAINN_CONFIG.supabaseUrl +
-            '/functions/v1/portal-media',
-
-            {
-                method: 'POST',
-
-                headers: {
-                    'Content-Type': 'application/json',
-                    'apikey': RSAINN_CONFIG.supabaseKey
-                },
-
-                body: JSON.stringify({ token })
-            }
-        );
-
-        if (!r.ok) {
-            throw Error('Media unavailable');
-        }
-
-        ({ urls, extra } = await r.json());
+        const r = await fetch(RSAINN_CONFIG.supabaseUrl + '/functions/v1/portal-media', {
+            method: 'POST',
+            headers: {'Content-Type':'application/json','apikey':RSAINN_CONFIG.supabaseKey},
+            body: JSON.stringify({token, scope, section_key:key})
+        });
+        if (!r.ok) throw Error('Media unavailable');
+        ({urls, extra} = await r.json());
     }
-
-    for (
-        const r of [
-            ...data.sections,
-            ...data.gallery,
-            ...data.attractions
-        ]
-    ) {
-        if (r.image_url?.startsWith('private:')) {
-            r.image_url =
-                urls[r.image_url.slice(8)] || null;
-        }
+    const result = {urls, extra};
+    if (generation === mediaGeneration && portal && !isExpired(portal)) {
+        mediaCache.set(cacheKey, {result, until: Math.min(Date.now()+90000, owner ? Infinity : Date.parse(data.expires_at))});
     }
-
-    for (const s of data.sections) {
-        s.photos = extra
-            .filter(
-                r =>
-                    r.section_key === s.section_key &&
-                    urls[r.storage_path]
-            )
-            .map(
-                r => ({
-                    url: urls[r.storage_path],
-                    caption: r.caption
-                })
-            );
-    }
+    return result;
 }
 
 /* =========================================
