@@ -159,17 +159,45 @@ let galleryViewer = null;
 function closeGalleryViewer() {
     if (galleryViewer) galleryViewer.close();
 }
+function renderNavigation() {
+    nav.replaceChildren();
+    for (
+        const [t, icon, label] of [
+            ['home', '⌂', 'Home'],
+            ['stay', '▣', 'Stay'],
+            ['explore', '◇', 'Explore'],
+            ['info', 'ⓘ', 'Info']
+        ]
+    ) {
+        const b = el('button');
+
+        b.append(
+            el('span', icon),
+            document.createTextNode(label)
+        );
+
+        b.setAttribute(
+            'aria-current',
+            tab === t ? 'page' : 'false'
+        );
+
+        b.onclick = () => go(t);
+
+        nav.append(b);
+    }
+}
+
 function renderGallery() {
     closeGalleryViewer();
     main.replaceChildren();
-    nav.hidden = true;
-    main.append(styledButton('← Back to welcome', () => {
-        galleryOpen = false; render(); window.scrollTo(0,0);
-    }, true));
-    const s = portal.sections.find(s => s.tab === 'home' && s.section_key === 'gallery');
-    main.append(el('h1', s?.title || 'Property Gallery'));
-    if (s?.subtitle) main.append(el('p', s.subtitle));
-    if (s?.content) main.append(el('p', s.content));
+    nav.hidden = !hasCheckedIn();
+    if (!nav.hidden) renderNavigation();
+    const heading = el('div', null, 'gallery-heading');
+    const back = el('button', '←', 'gallery-back');
+    back.type = 'button'; back.setAttribute('aria-label', 'Back to welcome');
+    back.onclick = () => { galleryOpen = false; render(); window.scrollTo(0,0); };
+    heading.append(back, el('h1', 'Gallery'));
+    main.append(heading);
     const status = el('p', 'Loading photographs…', 'muted');
     const photos = el('div', null, 'gallery-photos');
     main.append(status, photos);
@@ -269,7 +297,11 @@ function renderGallery() {
                 img.addEventListener('error',async()=>{
                     try { const fresh=await getMedia(true); if(valid() && img.isConnected && fresh.urls[r.storage_path]) img.src=fresh.urls[r.storage_path]; } catch {}
                 },{once:true});
-                img.src=result.urls[r.storage_path]; b.append(img); b.onclick=()=>openViewer(i,b); photos.append(b);
+                img.src=result.urls[r.storage_path]; b.append(img); b.onclick=()=>openViewer(i,b);
+                const card=el('figure',null,'gallery-card');
+                card.append(b);
+                if(r.caption) card.append(el('figcaption',r.caption));
+                photos.append(card);
             });
         } catch { if(valid()) { status.textContent='Photographs could not be loaded.'; photos.append(styledButton('Retry photographs',fetchPhotos,true)); } }
     }
@@ -1242,6 +1274,8 @@ function go(t, key) {
         return;
     }
 
+    closeGalleryViewer();
+    galleryOpen = false;
     tab = t;
 
     render();
@@ -1404,30 +1438,7 @@ function render() {
 
     main.append(promo);
 
-    for (
-        const [t, icon, label] of [
-            ['home', '⌂', 'Home'],
-            ['stay', '▣', 'Stay'],
-            ['explore', '◇', 'Explore'],
-            ['info', 'ⓘ', 'Info']
-        ]
-    ) {
-        const b = el('button');
-
-        b.append(
-            el('span', icon),
-            document.createTextNode(label)
-        );
-
-        b.setAttribute(
-            'aria-current',
-            tab === t ? 'page' : 'false'
-        );
-
-        b.onclick = () => go(t);
-
-        nav.append(b);
-    }
+    renderNavigation();
 }
 
 /* =========================================
