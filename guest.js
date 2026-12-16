@@ -13,6 +13,7 @@ let confirming = false;
 let arrivalStarted = false;
 let confirmationDialog = null;
 let rawSnapshot = '';
+let galleryOpen = false;
 const mediaCache = new Map();
 let mediaGeneration = 0;
 
@@ -134,35 +135,60 @@ function bindMedia(root, scope, key, photoAnchor = null) {
     }
 }
 
-function welcomeImage(root) {
-    const s = portal.sections.find(s => s.tab === 'home' && s.section_key === 'welcome');
-    if (!s?.image_url) return;
-    const frame = el('div');
-    image(frame, s.image_url, s.title);
-    root.append(frame);
-    bindMedia(frame, 'section', s.section_key);
+function greeting() {
+    const hour = Number(new Intl.DateTimeFormat('en-GB', {timeZone:'Africa/Johannesburg',hour:'2-digit',hourCycle:'h23'}).format(new Date()));
+    return (hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening') + ', ' + (portal.guest.first_name || 'guest');
 }
-
+function welcomeImage(root) {
+    const frame = el('div', null, 'daily-hero');
+    const h = portal.hero;
+    if (h?.image_url) image(frame, h.image_url, h.alt_text || h.title);
+    const photo = frame.querySelector('img');
+    if (photo) { photo.loading = 'eager'; photo.fetchPriority = 'high'; }
+    const overlay = el('div', null, 'hero-overlay');
+    overlay.append(el('small', 'YOUR SOUTH COAST ESCAPE'), el('h1', greeting(), 'hero-greeting'), el('p', portal.property.name + (portal.property.name === 'Driftsands 108' ? ' – Uvongo Beach' : '')));
+    frame.append(overlay);
+    root.append(frame);
+    if (h?.image_url) bindMedia(frame, 'hero');
+}
 function galleryPanel() {
-    const d = el('details');
-    d.id = 'section-gallery';
     const s = portal.sections.find(s => s.tab === 'home' && s.section_key === 'gallery');
-    d.append(el('summary', s?.title || 'Property Gallery'));
-    if (s?.subtitle) d.append(el('p', s.subtitle));
-    if (s?.content) d.append(el('p', s.content));
-    let built = false;
-    d.addEventListener('toggle', () => {
-        if (!d.open || built) return;
-        built = true;
-        for (const a of portal.gallery || []) {
-            const c = el('article');
-            image(c, a.image_url, a.title);
-            if (a.caption) c.append(el('p', a.caption));
-            d.append(c);
-        }
-    });
-    bindMedia(d, 'gallery');
-    return d;
+    return styledButton(s?.title || 'Property Gallery', () => { galleryOpen = true; render(); window.scrollTo(0,0); });
+}
+function renderGallery() {
+    main.replaceChildren();
+    nav.hidden = true;
+    main.append(styledButton('← Back to welcome', () => { galleryOpen = false; render(); window.scrollTo(0,0); }, true));
+    const s = portal.sections.find(s => s.tab === 'home' && s.section_key === 'gallery');
+    main.append(el('h1', s?.title || 'Property Gallery'));
+    if (s?.subtitle) main.append(el('p', s.subtitle));
+    if (s?.content) main.append(el('p', s.content));
+    const photos = el('div', null, 'gallery-photos');
+    main.append(photos);
+    const status = el('p', 'Loading photographs…');
+    photos.append(status);
+    const generation = mediaGeneration;
+    const fetchPhotos = async () => {
+        try {
+            const result = await resolveMedia(portal, 'section', 'gallery');
+            if (!photos.isConnected || generation !== mediaGeneration || isExpired(portal)) return;
+            photos.replaceChildren();
+            for (const r of result.extra || []) {
+                const card = el('figure');
+                const url = result.urls[r.storage_path];
+                if (!url) continue;
+                image(card, url, r.caption || 'Property photograph');
+                const img = card.querySelector('img');
+                if (img) img.addEventListener('error', async () => {
+                    try { mediaCache.delete('section:gallery'); const fresh = await resolveMedia(portal, 'section', 'gallery'); if (img.isConnected && generation === mediaGeneration && fresh.urls[r.storage_path]) img.src = fresh.urls[r.storage_path]; } catch {}
+                }, {once:true});
+                if (r.caption) card.append(el('figcaption', r.caption));
+                photos.append(card);
+            }
+            if (!photos.children.length) photos.append(el('p', 'No photographs are available yet.'));
+        } catch { if (photos.isConnected) { photos.replaceChildren(el('p', 'Photographs could not be loaded.'), styledButton('Retry photographs', fetchPhotos, true)); } }
+    };
+    fetchPhotos();
 }
 
 function check(r) {
@@ -491,14 +517,11 @@ function renderArrival() {
     const p = portal.property;
 
     if (!arrivalStarted) {
-        main.append(
-            el('h1', 'Welcome, ' + g.first_name),
-            el('p', p.name)
-        );
+
 
         const hero = el('article', null, 'panel');
 
-        welcomeImage(hero);
+        welcomeImage(main);
 
         hero.append(
             el('h2', 'Your coastal getaway awaits'),
@@ -523,6 +546,7 @@ function renderArrival() {
         );
 
         main.append(hero);
+        if (portal.sections.some(s => s.tab === 'home' && s.section_key === 'gallery')) main.append(galleryPanel());
 
     } else {
         main.append(
@@ -1164,6 +1188,7 @@ function render() {
     }
 
     document.title = 'Guest Portal | RSAinn';
+    if (galleryOpen) { renderGallery(); return; }
 
     if (!hasCheckedIn()) {
         renderArrival();
@@ -1195,10 +1220,7 @@ function render() {
     }
 
     if (tab === 'home') {
-        main.append(
-            el('h1', 'Welcome, ' + g.first_name),
-            el('p', p.name)
-        );
+
 
         if (!owner) {
             const status = el(
@@ -1214,7 +1236,7 @@ function render() {
 
         const hero = el('article');
 
-        welcomeImage(hero);
+        welcomeImage(main);
 
         hero.append(
             el('h2', 'Your coastal getaway awaits'),
@@ -1251,7 +1273,7 @@ function render() {
 
         main.append(grid);
 
-        if (portal.gallery?.length) main.append(galleryPanel());
+        if (portal.sections.some(s => s.tab === 'home' && s.section_key === 'gallery')) main.append(galleryPanel());
 
         for (
             const s of portal.sections.filter(
@@ -1375,8 +1397,10 @@ async function preview() {
             )
         );
 
+    const hero = check(await db.rpc('get_daily_property_hero', {p_property_id:p.id}));
     return {
         success: true,
+        hero,
         property: p,
 
         guest: {
@@ -1407,6 +1431,7 @@ async function preview() {
 function showExpiredPortal() {
     closeConfirmation();
 
+    galleryOpen = false;
     portal = null;
     rawSnapshot = '';
     mediaGeneration++;
@@ -1534,6 +1559,7 @@ function fail(message) {
         return;
     }
 
+    galleryOpen = false;
     portal = null;
     rawSnapshot = '';
     mediaGeneration++;
@@ -1561,6 +1587,8 @@ function fail(message) {
    ========================================= */
 
 async function load() {
+    const greetingNode = main.querySelector('.hero-greeting');
+    if (greetingNode && portal) greetingNode.textContent = greeting();
     if (busy || confirming) return;
 
     busy = true;
@@ -1676,7 +1704,7 @@ async function resolveMedia(data, scope, key) {
                 .eq('visible', true).order('sort_order'));
         }
         const cats = {beaches:['beach','beaches'],restaurants:['restaurant','restaurants'],activities:['activity','activities'],attractions:['attraction','attractions'],shopping:['shopping','shop']};
-        const rows = scope === 'gallery' ? data.gallery : [
+        const rows = scope === 'hero' ? [data.hero].filter(Boolean) : scope === 'gallery' ? data.gallery : [
             ...selected, ...data.attractions.filter(a => (cats[key] || []).includes(String(a.category).toLowerCase()))
         ];
         const paths = [...new Set(rows.map(r => r.image_url).filter(u => u?.startsWith('private:')).map(u => u.slice(8)).concat(extra.map(r => r.storage_path)))];
