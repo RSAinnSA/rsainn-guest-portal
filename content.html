@@ -31,6 +31,8 @@
 
     <script defer src="appliances.js"></script>
 
+    <script defer src="hero-images.js"></script>
+
 </head>
 
 <body>
@@ -158,12 +160,66 @@
 
             </section>
 
+            <!-- HERO IMAGE MANAGEMENT -->
+
+            <section class="panel"
+                     id="hero-management">
+
+                <h2>Hero Image Management</h2>
+
+                <p>
+                    Manage the daily rotating welcome
+                    photographs for this property.
+                </p>
+
+                <p class="muted">
+                    Maximum 10 photographs.
+                    Rotation at midnight South African time.
+                    Images are automatically optimised
+                    before uploading.
+                </p>
+
+                <div id="hero-summary"></div>
+
+                <div class="toolbar">
+
+                    <button type="button"
+                            id="add-hero">
+
+                        + Add Hero Image
+
+                    </button>
+
+                    <button type="button"
+                            class="secondary"
+                            id="refresh-heroes">
+
+                        Refresh
+
+                    </button>
+
+                </div>
+
+                <p id="hero-status"
+                   role="status"></p>
+
+                <div id="hero-editor"
+                     hidden></div>
+
+                <div id="hero-list"></div>
+
+            </section>
+
+            <!-- END HERO IMAGE MANAGEMENT -->
+
             <section class="panel">
 
                 <h2>Gallery</h2>
 
                 <p>
                     Choose photographs from your device.
+                    These photographs are managed separately
+                    from the daily hero images.
                 </p>
 
                 <div id="gallery"></div>
