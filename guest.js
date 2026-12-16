@@ -155,39 +155,124 @@ function galleryPanel() {
     const s = portal.sections.find(s => s.tab === 'home' && s.section_key === 'gallery');
     return styledButton(s?.title || 'Property Gallery', () => { galleryOpen = true; render(); window.scrollTo(0,0); });
 }
+let galleryViewer = null;
+function closeGalleryViewer() {
+    if (galleryViewer) galleryViewer.close();
+}
 function renderGallery() {
+    closeGalleryViewer();
     main.replaceChildren();
     nav.hidden = true;
-    main.append(styledButton('← Back to welcome', () => { galleryOpen = false; render(); window.scrollTo(0,0); }, true));
+    main.append(styledButton('← Back to welcome', () => {
+        galleryOpen = false; render(); window.scrollTo(0,0);
+    }, true));
     const s = portal.sections.find(s => s.tab === 'home' && s.section_key === 'gallery');
     main.append(el('h1', s?.title || 'Property Gallery'));
     if (s?.subtitle) main.append(el('p', s.subtitle));
     if (s?.content) main.append(el('p', s.content));
+    const status = el('p', 'Loading photographs…', 'muted');
     const photos = el('div', null, 'gallery-photos');
-    main.append(photos);
-    const status = el('p', 'Loading photographs…');
-    photos.append(status);
+    main.append(status, photos);
     const generation = mediaGeneration;
-    const fetchPhotos = async () => {
+    const data = portal;
+    const valid = () => photos.isConnected && generation === mediaGeneration && portal && !isExpired(portal);
+    let pending = null;
+    function getMedia(force = false) {
+        if (!valid()) return Promise.reject(Error('Gallery unavailable'));
+        if (pending) return pending;
+        if (force) mediaCache.delete('section:gallery');
+        pending = resolveMedia(data, 'section', 'gallery').finally(() => { pending = null; });
+        return pending;
+    }
+    let items = [];
+    function openViewer(index, trigger) {
+        if (!valid() || galleryViewer) return;
+        const d = el('dialog', null, 'gallery-viewer');
+        d.setAttribute('aria-label', 'Property photograph viewer');
+        const top = el('div', null, 'gallery-viewer-top');
+        const counter = el('span'); counter.setAttribute('aria-live','polite');
+        const close = el('button', '×'); close.setAttribute('aria-label','Close photograph viewer');
+        top.append(counter, close);
+        const stage = el('div', null, 'gallery-stage');
+        const photo = el('img'); photo.referrerPolicy = 'no-referrer';
+        const prev = el('button', '‹', 'gallery-prev'); prev.setAttribute('aria-label','Previous photograph');
+        const next = el('button', '›', 'gallery-next'); next.setAttribute('aria-label','Next photograph');
+        stage.append(photo, prev, next);
+        const caption = el('p', '', 'gallery-viewer-caption');
+        d.append(top, stage, caption);
+        let serial = 0;
+        let start = null;
+        const oldOverflow = document.body.style.overflow;
+        const scroll = window.scrollY;
+        function cleanup() {
+            serial++; d.remove(); galleryViewer = null;
+            document.body.style.overflow = oldOverflow;
+            if (trigger.isConnected) { trigger.focus({preventScroll:true}); window.scrollTo(0,scroll); }
+        }
+        d.addEventListener('close', cleanup, {once:true});
+        async function show(i) {
+            if (!valid() || !d.open) return;
+            index = (i + items.length) % items.length;
+            const item = items[index], seq = ++serial;
+            counter.textContent = `${index+1} / ${items.length}`;
+            caption.textContent = item.caption || '';
+            photo.alt = item.caption || `Property photograph ${index+1}`;
+            photo.removeAttribute('src'); photo.onerror = null;
+            try {
+                const result = await getMedia();
+                if (!valid() || !d.open || seq !== serial) return;
+                const url = result.urls[item.storage_path];
+                if (!url) throw Error('Photograph unavailable');
+                photo.onerror = async () => {
+                    photo.onerror = null;
+                    try {
+                        const fresh = await getMedia(true);
+                        if (valid() && d.open && seq === serial && fresh.urls[item.storage_path]) photo.src = fresh.urls[item.storage_path];
+                    } catch {}
+                };
+                photo.src = url;
+                for (const offset of [-1,1]) {
+                    const adjacent = items[(index+offset+items.length)%items.length];
+                    if (adjacent !== item && result.urls[adjacent.storage_path]) {
+                        const preload = new Image(); preload.referrerPolicy='no-referrer'; preload.src=result.urls[adjacent.storage_path];
+                    }
+                }
+            } catch { if (d.open && seq === serial) caption.textContent = 'Photograph unavailable. Try another photograph.'; }
+        }
+        close.onclick = () => d.close();
+        prev.onclick = () => show(index-1); next.onclick = () => show(index+1);
+        prev.hidden = next.hidden = items.length < 2;
+        d.addEventListener('keydown', e => {
+            if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); show(index+(e.key==='ArrowLeft'?-1:1)); }
+        });
+        stage.addEventListener('touchstart', e => { start = e.touches.length===1 ? [e.touches[0].clientX,e.touches[0].clientY] : null; }, {passive:true});
+        stage.addEventListener('touchend', e => {
+            if (!start) return;
+            const t=e.changedTouches[0], dx=t.clientX-start[0], dy=t.clientY-start[1]; start=null;
+            if (Math.abs(dx)>45 && Math.abs(dx)>Math.abs(dy)*1.3) show(index+(dx<0?1:-1));
+        }, {passive:true});
+        stage.addEventListener('touchcancel', () => {start=null;});
+        document.body.append(d); galleryViewer=d; document.body.style.overflow='hidden';
+        d.showModal(); close.focus(); show(index);
+    }
+    async function fetchPhotos() {
+        status.textContent='Loading photographs…'; photos.replaceChildren();
         try {
-            const result = await resolveMedia(portal, 'section', 'gallery');
-            if (!photos.isConnected || generation !== mediaGeneration || isExpired(portal)) return;
-            photos.replaceChildren();
-            for (const r of result.extra || []) {
-                const card = el('figure');
-                const url = result.urls[r.storage_path];
-                if (!url) continue;
-                image(card, url, r.caption || 'Property photograph');
-                const img = card.querySelector('img');
-                if (img) img.addEventListener('error', async () => {
-                    try { mediaCache.delete('section:gallery'); const fresh = await resolveMedia(portal, 'section', 'gallery'); if (img.isConnected && generation === mediaGeneration && fresh.urls[r.storage_path]) img.src = fresh.urls[r.storage_path]; } catch {}
-                }, {once:true});
-                if (r.caption) card.append(el('figcaption', r.caption));
-                photos.append(card);
-            }
-            if (!photos.children.length) photos.append(el('p', 'No photographs are available yet.'));
-        } catch { if (photos.isConnected) { photos.replaceChildren(el('p', 'Photographs could not be loaded.'), styledButton('Retry photographs', fetchPhotos, true)); } }
-    };
+            const result=await getMedia();
+            if (!valid()) return;
+            items=(result.extra||[]).filter(r=>result.urls[r.storage_path]);
+            status.textContent=items.length ? `${items.length} photographs · Tap to enlarge` : 'No photographs are available yet.';
+            items.forEach((r,i)=>{
+                const b=el('button',null,'gallery-thumb'); b.type='button';
+                b.setAttribute('aria-label',`Open photograph ${i+1}${r.caption ? ': '+r.caption : ''}`);
+                const img=el('img'); img.alt=r.caption||`Property photograph ${i+1}`; img.loading='lazy'; img.decoding='async'; img.referrerPolicy='no-referrer';
+                img.addEventListener('error',async()=>{
+                    try { const fresh=await getMedia(true); if(valid() && img.isConnected && fresh.urls[r.storage_path]) img.src=fresh.urls[r.storage_path]; } catch {}
+                },{once:true});
+                img.src=result.urls[r.storage_path]; b.append(img); b.onclick=()=>openViewer(i,b); photos.append(b);
+            });
+        } catch { if(valid()) { status.textContent='Photographs could not be loaded.'; photos.append(styledButton('Retry photographs',fetchPhotos,true)); } }
+    }
     fetchPhotos();
 }
 
@@ -1429,6 +1514,7 @@ async function preview() {
    ========================================= */
 
 function showExpiredPortal() {
+    closeGalleryViewer();
     closeConfirmation();
 
     galleryOpen = false;
@@ -1549,6 +1635,7 @@ function showExpiredPortal() {
    ========================================= */
 
 function fail(message) {
+    closeGalleryViewer();
     closeConfirmation();
 
     if (
