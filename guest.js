@@ -21,7 +21,74 @@ if(d.children.length===1)d.append(el('p','Information will be added soon.','mute
 function go(t,key){tab=t;render();window.scrollTo(0,0);if(key){const d=document.getElementById('section-'+key);if(d){d.open=true;d.scrollIntoView();}}}
 function render(){main.replaceChildren();nav.replaceChildren();nav.hidden=false;const p=portal.property,g=portal.guest;if(owner){const staff=el('article',null,'panel');staff.append(el('strong','Staff preview — sample guest'));addLink(staff,'Staff administration',new URL('admin.html',location.href).href);main.append(staff);}if(tab==='home'){main.append(el('h1','Welcome, '+g.first_name),el('p',p.name));const hero=el('article');if(portal.gallery?.[0])image(hero,portal.gallery[0].image_url,portal.gallery[0].title);for(const s of portal.sections.filter(s=>s.tab==='home'&&['welcome','gallery','website'].includes(s.section_key))){if(s.image_url)image(hero,s.image_url,s.title);for(const a of s.photos||[]){image(hero,a.url,a.caption);if(a.caption)hero.append(el('p',a.caption));}}hero.append(el('h2','Your coastal getaway awaits'),el('p',g.personalised_message||'Welcome to RSAinn. Enjoy your stay on the South Coast.'));const dates=el('div',null,'dates');for(const [label,d,t] of [['Check-in',g.check_in_date,g.check_in_time],['Check-out',g.check_out_date,g.check_out_time]]){const box=el('div');box.append(el('small',label),el('strong',date(d)),el('small',(t||'').slice(0,5)));dates.append(box);}hero.append(dates);main.append(hero);const grid=el('div',null,'grid');for(const [label,t,k] of [['Check-in guide','stay','check-in'],['Directions','stay','directions'],['Wi-Fi','info','wifi'],['Contact host','info','contact'],['Explore','explore'],['Check-out','stay','check-out']]){const b=el('button',label);b.onclick=()=>go(t,k);grid.append(b);}main.append(grid);if(portal.gallery?.length){main.append(el('h2','Property gallery'));for(const a of portal.gallery){const c=el('article');image(c,a.image_url,a.title);if(a.caption)c.append(el('p',a.caption));main.append(c);}}for(const s of portal.sections.filter(s=>s.tab==='home'&&!['welcome','gallery','website'].includes(s.section_key)))main.append(section(s));}else{main.append(el('h1',{stay:'Your stay',explore:'Explore the South Coast',info:'Useful information'}[tab]));for(const s of portal.sections.filter(s=>s.tab===tab))main.append(section(s));}const promo=el('article',null,'promo');promo.append(el('h2','Discover more with RSAinn'),el('p','Plan your next South Coast escape.'));addLink(promo,'Visit rsainn.co.za','https://rsainn.co.za');main.append(promo);for(const [t,icon,label] of [['home','⌂','Home'],['stay','▣','Stay'],['explore','◇','Explore'],['info','ⓘ','Info']]){const b=el('button');b.append(el('span',icon),document.createTextNode(label));b.setAttribute('aria-current',tab===t?'page':'false');b.onclick=()=>go(t);nav.append(b);}}
 async function preview(){const user=check(await db.auth.getUser()).user;if(!user)throw Error('Sign in to the staff portal first.');const staff=check(await db.from('staff_profiles').select('active').eq('user_id',user.id).maybeSingle());if(!staff?.active)throw Error('Staff access required.');const p=check(await db.from('properties').select('*').eq('slug',RSAINN_CONFIG.defaultProperty).single());const [sections,gallery,attractions]=await Promise.all(['portal_sections','property_gallery','local_attractions'].map(t=>db.from(t).select('*').eq('property_id',p.id).eq('visible',true).order('sort_order').then(check)));return {success:true,property:p,guest:{first_name:'Sample guest',check_in_time:p.check_in_time,check_out_time:p.check_out_time,personalised_message:'This is your permanent staff preview.'},host:{name:p.host_name,phone:p.host_phone,email:p.host_email},sections,gallery,attractions};}
-function fail(message){portal=null;nav.hidden=true;main.replaceChildren(el('h1','Guest portal'),el('p',message));if(owner)addLink(main,'Staff sign in',new URL('admin.html',location.href).href);}
+
+function showExpiredPortal() {
+    portal = null;
+    nav.hidden = true;
+    nav.replaceChildren();
+    main.replaceChildren();
+
+    document.title = 'Thank you for staying | RSAinn';
+
+    const card = el('article', null, 'panel');
+
+    card.style.textAlign = 'center';
+    card.style.padding = '28px 20px';
+
+    const brand = el('h1', 'RSAinn');
+    brand.style.color = '#D4AF37';
+    brand.style.fontSize = '36px';
+
+    card.append(
+        brand,
+        el('h2', 'Thank you for staying with us!'),
+        el('p',
+            'We hope you enjoyed your stay and created wonderful memories on the South Coast.'
+        ),
+        el('p',
+            'Your personalised guest portal has now expired, but we would love to welcome you back again soon.'
+        )
+    );
+
+    const actions = el('div');
+    actions.style.display = 'grid';
+    actions.style.gap = '12px';
+    actions.style.margin = '24px 0';
+
+    addLink(
+        actions,
+        '★ Leave us a review',
+        'https://g.page/r/CQaT1bSjSBAHEAE/review'
+    );
+
+    addLink(
+        actions,
+        'Contact us on WhatsApp',
+        'https://wa.me/27678908034'
+    );
+
+    addLink(
+        actions,
+        'Book your next stay',
+        'https://rsainn.co.za'
+    );
+
+    addLink(
+        actions,
+        'Email us',
+        'mailto:info@rsainn.co.za'
+    );
+
+    card.append(
+        actions,
+        el('p', 'We look forward to welcoming you back!'),
+        el('p', 'Warm regards,'),
+        el('strong', 'The RSAinn Team')
+    );
+
+    main.append(card);
+}
+ function fail(message){portal=null;nav.hidden=true;main.replaceChildren(el('h1','Guest portal'),el('p',message));if(owner)addLink(main,'Staff sign in',new URL('admin.html',location.href).href);}
 async function load(){if(busy)return;busy=true;try{if(!owner&&!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(token||'')){fail('Please open your personalised guest link.');return;}const data=owner?await preview():check(await db.rpc('get_guest_portal',{p_token:token}));if(!data?.success){fail(data?.message||'This guest link is unavailable.');return;}try {
     await resolveMedia(data);
 } catch (mediaError) {
