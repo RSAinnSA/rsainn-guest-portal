@@ -1,25 +1,350 @@
 
+@import url('https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700&family=Playfair+Display:wght@500;600&display=swap');
+
+
 /* =========================================
-   RSAinn GALLERY THUMBNAILS
+   01. RSAinn GLOBAL STYLING
    ========================================= */
 
-.gallery-photos {
+* {
+    box-sizing: border-box;
+}
+
+body {
+    margin: 0;
+    background: #f4efe6;
+    color: #0f2b26;
+    font: 15px/1.65 Montserrat, Arial, sans-serif;
+}
+
+header {
+    background: #0f2b26;
+    text-align: center;
+    padding: 22px;
+    border-bottom: 3px solid #d4af37;
+}
+
+header a {
+    font: 600 42px 'Playfair Display', Georgia, serif;
+    color: #d4af37;
+    text-decoration: none;
+}
+
+header small {
+    display: block;
+    color: #f4efe6;
+    letter-spacing: 3px;
+    font-size: 10px;
+}
+
+main {
+    max-width: 780px;
+    margin: auto;
+    padding: 20px 16px 110px;
+}
+
+h1,
+h2,
+h3 {
+    font-family: 'Playfair Display', Georgia, serif;
+    line-height: 1.25;
+}
+
+h1 {
+    font-size: 32px;
+}
+
+h2 {
+    font-size: 24px;
+}
+
+article,
+.panel,
+details {
+    background: white;
+    border-radius: 16px;
+    padding: 18px;
+    margin: 12px 0;
+    box-shadow: 0 3px 16px #0f2b260b;
+}
+
+p {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+small {
+    display: block;
+}
+
+a {
+    color: #1e433b;
+}
+
+img {
+    max-width: 100%;
+    border-radius: 12px;
+    display: block;
+}
+
+summary {
+    cursor: pointer;
+    font-weight: 600;
+}
+
+[hidden] {
+    display: none !important;
+}
+
+.muted {
+    color: #53665e;
+    font-size: 13px;
+}
+
+
+/* =========================================
+   02. BUTTONS AND ACTIONS
+   ========================================= */
+
+button,
+.action {
+    font: 600 14px Montserrat, Arial, sans-serif;
+    display: inline-block;
+    background: #1e433b;
+    color: white;
+    border: 0;
+    border-radius: 10px;
+    padding: 13px 16px;
+    text-decoration: none;
+    cursor: pointer;
+    margin: 4px 4px 4px 0;
+}
+
+button:focus-visible,
+a:focus-visible,
+summary:focus-visible {
+    outline: 3px solid #d4af37;
+    outline-offset: 3px;
+}
+
+.grid {
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 7px;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+}
+
+.grid button {
+    margin: 0;
+    min-height: 64px;
+}
+
+
+/* =========================================
+   03. BOOKING DATES
+   ========================================= */
+
+.dates {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+}
+
+.dates div {
+    background: #f4efe6;
+    padding: 12px;
+    border-radius: 10px;
+}
+
+
+/* =========================================
+   04. BOTTOM NAVIGATION
+   ========================================= */
+
+nav {
+    position: fixed;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    background: #0f2b26;
+    display: flex;
+    justify-content: center;
+    padding: 8px 8px calc(8px + env(safe-area-inset-bottom));
+    z-index: 5;
+}
+
+nav button {
+    flex: 1;
+    max-width: 190px;
+    background: transparent;
+    margin: 0;
+    padding: 10px 3px;
+}
+
+nav button[aria-current=page] {
+    color: #d4af37;
+    border-bottom: 2px solid #d4af37;
+}
+
+nav span {
+    display: block;
+    font-size: 22px;
+}
+
+
+/* =========================================
+   05. RSAinn PROMOTIONAL PANEL
+   ========================================= */
+
+.promo {
+    background: #0f2b26;
+    color: #f4efe6;
+}
+
+.promo a {
+    color: #d4af37;
+}
+
+
+/* =========================================
+   06. DAILY HERO PHOTOGRAPH
+   ========================================= */
+
+.daily-hero {
+    position: relative;
+    isolation: isolate;
+    overflow: hidden;
+    min-height: 340px;
+    height: clamp(340px, 65vw, 490px);
+    margin: -20px -16px 20px;
+    background: #0f2b26;
+    color: #ffffff;
+}
+
+.daily-hero > img {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    max-width: none;
+    object-fit: cover;
+    object-position: center;
+    border-radius: 0;
+    z-index: -2;
+}
+
+.daily-hero::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(
+        180deg,
+        rgba(15, 43, 38, 0.08) 0%,
+        rgba(15, 43, 38, 0.20) 35%,
+        rgba(15, 43, 38, 0.85) 100%
+    );
+    z-index: -1;
+}
+
+.hero-overlay {
+    position: absolute;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    padding: 32px 24px;
+}
+
+.hero-overlay small {
+    color: #d4af37;
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: 2.5px;
+}
+
+.hero-overlay h1 {
+    color: #ffffff;
+    font-family: 'Playfair Display', Georgia, serif;
+    font-size: clamp(30px, 7vw, 44px);
+    font-weight: 600;
+    line-height: 1.15;
+    margin: 12px 0;
+    text-shadow: 0 2px 12px rgba(0, 0, 0, 0.25);
+}
+
+.hero-overlay p {
+    color: #f4efe6;
+    font-size: 15px;
+    font-weight: 500;
+    margin: 0;
+}
+
+@media (min-width: 600px) {
+
+    .daily-hero {
+        border-radius: 0 0 18px 18px;
+    }
+
+    .hero-overlay {
+        padding: 40px;
+    }
+
+}
+
+
+/* =========================================
+   07. PROPERTY GALLERY HEADING
+   ========================================= */
+
+.gallery-heading {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin: 0 0 16px;
+}
+
+.gallery-heading h1 {
+    margin: 0;
+    font-size: 28px;
+}
+
+.gallery-back {
+    background: transparent;
+    color: #0f2b26;
+    font-size: 28px;
+    padding: 4px 10px;
+    margin: 0;
+    min-width: 44px;
+    min-height: 44px;
+}
+
+
+/* =========================================
+   08. GALLERY THUMBNAIL GRID
+   ========================================= */
+
+#main .gallery-photos {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px 10px;
     margin: 16px 0 24px;
+    width: 100%;
+    align-items: start;
+}
+
+.gallery-card {
+    min-width: 0;
+    margin: 0;
+    padding: 0;
 }
 
 .gallery-photos .gallery-thumb {
     display: block;
-    position: relative;
     width: 100%;
     aspect-ratio: 1 / 1;
     padding: 0;
     margin: 0;
     overflow: hidden;
     border: 0;
-    border-radius: 8px;
+    border-radius: 12px;
     background: #e5dfd4;
     cursor: pointer;
 }
@@ -34,22 +359,34 @@
     transition: transform 0.2s ease;
 }
 
+.gallery-card figcaption {
+    font-size: 12px;
+    line-height: 1.5;
+    color: #53665e;
+    padding: 6px 1px;
+    overflow-wrap: anywhere;
+}
+
 @media (hover: hover) {
+
     .gallery-thumb:hover img {
         transform: scale(1.05);
     }
+
 }
 
-@media (min-width: 600px) {
-    .gallery-photos {
+@media (min-width: 700px) {
+
+    #main .gallery-photos {
         grid-template-columns: repeat(4, minmax(0, 1fr));
-        gap: 10px;
+        gap: 18px 12px;
     }
+
 }
 
 
 /* =========================================
-   FULL-SCREEN GALLERY VIEWER
+   09. FULL-SCREEN PHOTOGRAPH VIEWER
    ========================================= */
 
 dialog.gallery-viewer {
@@ -78,6 +415,11 @@ dialog.gallery-viewer[open] {
     background: #080808;
 }
 
+
+/* =========================================
+   10. VIEWER HEADER AND CLOSE BUTTON
+   ========================================= */
+
 .gallery-viewer-top {
     display: flex;
     align-items: center;
@@ -104,6 +446,11 @@ dialog.gallery-viewer[open] {
     font-size: 30px;
     cursor: pointer;
 }
+
+
+/* =========================================
+   11. FULL-SCREEN IMAGE AND CAROUSEL
+   ========================================= */
 
 .gallery-stage {
     position: relative;
@@ -157,6 +504,11 @@ dialog.gallery-viewer[open] {
     right: 10px;
 }
 
+
+/* =========================================
+   12. FULL-SCREEN PHOTOGRAPH CAPTIONS
+   ========================================= */
+
 .gallery-viewer-caption {
     flex-shrink: 0;
     max-height: 20vh;
@@ -170,7 +522,13 @@ dialog.gallery-viewer[open] {
     padding-bottom: max(20px, env(safe-area-inset-bottom));
 }
 
+
+/* =========================================
+   13. DESKTOP CAROUSEL ADJUSTMENTS
+   ========================================= */
+
 @media (min-width: 600px) {
+
     .gallery-stage button {
         width: 48px;
         height: 60px;
@@ -183,45 +541,5 @@ dialog.gallery-viewer[open] {
     .gallery-next {
         right: 24px;
     }
-}
-/* RSAinn Gallery Layout Override */
 
-#main .gallery-photos {
-    display: grid !important;
-    grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
-    gap: 6px !important;
-    width: 100%;
-}
-
-#main .gallery-photos > button,
-#main .gallery-photos > figure {
-    display: block !important;
-    position: relative;
-    width: 100% !important;
-    min-width: 0;
-    aspect-ratio: 1 / 1;
-    padding: 0 !important;
-    margin: 0 !important;
-    overflow: hidden;
-    border: none;
-    border-radius: 6px;
-}
-
-#main .gallery-photos img {
-    width: 100% !important;
-    height: 100% !important;
-    aspect-ratio: 1 / 1;
-    object-fit: cover !important;
-    border-radius: 0 !important;
-}
-
-#main .gallery-photos figcaption {
-    display: none;
-}
-
-@media (min-width: 600px) {
-    #main .gallery-photos {
-        grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
-        gap: 10px !important;
-    }
 }
