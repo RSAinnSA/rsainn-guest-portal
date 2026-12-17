@@ -140,7 +140,7 @@ function greeting() {
     return (hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening') + ', ' + (portal.guest.first_name || 'guest');
 }
 /* =========================================
-   HERO WEATHER â€” independent of portal rendering
+   HERO WEATHER \u2014 independent of portal rendering
    ========================================= */
 let weatherState = null;
 let weatherPending = null;
@@ -180,12 +180,12 @@ function paintWeather() {
     } catch {}
     pill.replaceChildren();
     if (icon.hasAttribute('src')) pill.append(icon);
-    pill.append(el('strong', `${Math.round(w.current.temperature)}Â°C`));
+    pill.append(el('strong', `${Math.round(w.current.temperature)}\u00b0C`));
     if (Number.isFinite(day?.rain_chance)) {
-        pill.append(el('span', 'Â·', 'weather-separator'), el('span', `${day.rain_chance}% rain`));
+        pill.append(el('span', '\u00b7', 'weather-separator'), el('span', `${day.rain_chance}% rain`));
     }
     if (stale) pill.append(el('span', 'Updated earlier', 'weather-stale'));
-    pill.title = `${w.current.condition || 'Weather'} Â· Today's rain probability Â· WeatherAPI.com`;
+    pill.title = `${w.current.condition || 'Weather'} \u00b7 Today's rain probability \u00b7 WeatherAPI.com`;
     pill.hidden = false;
 }
 
@@ -233,7 +233,7 @@ function welcomeImage(root) {
     const photo = frame.querySelector('img');
     if (photo) { photo.loading = 'eager'; photo.fetchPriority = 'high'; }
     const overlay = el('div', null, 'hero-overlay');
-    overlay.append(el('small', 'YOUR SOUTH COAST ESCAPE'), el('h1', greeting(), 'hero-greeting'), el('p', portal.property.name + (portal.property.name === 'Driftsands 108' ? ' â€“ Uvongo Beach' : '')));
+    overlay.append(el('small', 'YOUR SOUTH COAST ESCAPE'), el('h1', greeting(), 'hero-greeting'), el('p', portal.property.name + (portal.property.name === 'Driftsands 108' ? ' \u2013 Uvongo Beach' : '')));
     frame.append(overlay);
     const pill = el('div', null, 'hero-weather');
     pill.hidden = true;
@@ -259,10 +259,10 @@ function renderNavigation() {
     nav.replaceChildren();
     for (
         const [t, icon, label] of [
-            ['home', 'âŒ‚', 'Home'],
-            ['stay', 'â–£', 'Stay'],
-            ['explore', 'â—‡', 'Explore'],
-            ['info', 'â“˜', 'Info']
+            ['home', '\u2302', 'Home'],
+            ['stay', '\u25a3', 'Stay'],
+            ['explore', '\u25c7', 'Explore'],
+            ['info', '\u24d8', 'Info']
         ]
     ) {
         const b = el('button');
@@ -289,12 +289,12 @@ function renderGallery() {
     nav.hidden = !hasCheckedIn();
     if (!nav.hidden) renderNavigation();
     const heading = el('div', null, 'gallery-heading');
-    const back = el('button', 'â†', 'gallery-back');
+    const back = el('button', '\u2190', 'gallery-back');
     back.type = 'button'; back.setAttribute('aria-label', 'Back to welcome');
     back.onclick = () => { galleryOpen = false; render(); window.scrollTo(0,0); };
     heading.append(back, el('h1', 'Gallery'));
     main.append(heading);
-    const status = el('p', 'Loading photographsâ€¦', 'muted');
+    const status = el('p', 'Loading photographs\u2026', 'muted');
     const photos = el('div', null, 'gallery-photos');
     main.append(status, photos);
     const generation = mediaGeneration;
@@ -315,12 +315,12 @@ function renderGallery() {
         d.setAttribute('aria-label', 'Property photograph viewer');
         const top = el('div', null, 'gallery-viewer-top');
         const counter = el('span'); counter.setAttribute('aria-live','polite');
-        const close = el('button', 'Ã—'); close.setAttribute('aria-label','Close photograph viewer');
+        const close = el('button', '\u00d7'); close.setAttribute('aria-label','Close photograph viewer');
         top.append(counter, close);
         const stage = el('div', null, 'gallery-stage');
         const photo = el('img'); photo.referrerPolicy = 'no-referrer';
-        const prev = el('button', 'â€¹', 'gallery-prev'); prev.setAttribute('aria-label','Previous photograph');
-        const next = el('button', 'â€º', 'gallery-next'); next.setAttribute('aria-label','Next photograph');
+        const prev = el('button', '\u2039', 'gallery-prev'); prev.setAttribute('aria-label','Previous photograph');
+        const next = el('button', '\u203a', 'gallery-next'); next.setAttribute('aria-label','Next photograph');
         stage.append(photo, prev, next);
         const caption = el('p', '', 'gallery-viewer-caption');
         d.append(top, stage, caption);
@@ -380,12 +380,12 @@ function renderGallery() {
         d.showModal(); close.focus(); show(index);
     }
     async function fetchPhotos() {
-        status.textContent='Loading photographsâ€¦'; photos.replaceChildren();
+        status.textContent='Loading photographs\u2026'; photos.replaceChildren();
         try {
             const result=await getMedia();
             if (!valid()) return;
             items=(result.extra||[]).filter(r=>result.urls[r.storage_path]);
-            status.textContent=items.length ? `${items.length} photographs Â· Tap to enlarge` : 'No photographs are available yet.';
+            status.textContent=items.length ? `${items.length} photographs \u00b7 Tap to enlarge` : 'No photographs are available yet.';
             items.forEach((r,i)=>{
                 const b=el('button',null,'gallery-thumb'); b.type='button';
                 b.setAttribute('aria-label',`Open photograph ${i+1}${r.caption ? ': '+r.caption : ''}`);
@@ -753,7 +753,7 @@ function renderArrival() {
             ),
 
             styledButton(
-                'Start your journey â†’',
+                'Start your journey \u2192',
                 startArrival
             )
         );
@@ -793,7 +793,7 @@ function renderArrival() {
             if (next) {
                 d.append(
                     styledButton(
-                        'Continue â†’',
+                        'Continue \u2192',
                         () => {
                             d.open = false;
 
@@ -959,7 +959,7 @@ function showCheckInConfirmation() {
     feedback.style.color = '#8C1D18';
 
     const successButton = styledButton(
-        'âœ“ Checked in â€“ Everything is in order',
+        '\u2713 Checked in \u2013 Everything is in order',
         () => submitCheckIn(
             'confirmed',
             null,
@@ -979,7 +979,7 @@ function showCheckInConfirmation() {
     );
 
     const cancelButton = styledButton(
-        'Not yet â€“ Continue arrival',
+        'Not yet \u2013 Continue arrival',
         () => {
             if (!confirming) closeConfirmation();
         },
@@ -1306,7 +1306,7 @@ function showCheckInSuccess(status, issue) {
         );
 
     } else {
-        const tick = el('p', 'âœ“');
+        const tick = el('p', '\u2713');
 
         tick.style.fontSize = '48px';
         tick.style.color = '#1E433B';
@@ -1330,7 +1330,7 @@ function showCheckInSuccess(status, issue) {
 
     dialog.append(
         styledButton(
-            'Explore your guest portal â†’',
+            'Explore your guest portal \u2192',
             () => {
                 closeConfirmation();
 
@@ -1422,7 +1422,7 @@ function render() {
         const staff = el('article', null, 'panel');
 
         staff.append(
-            el('strong', 'Staff preview â€” sample guest')
+            el('strong', 'Staff preview \u2014 sample guest')
         );
 
         addLink(
@@ -1440,7 +1440,7 @@ function render() {
         if (!owner) {
             const status = el(
                 'p',
-                'âœ“ Checked in â€“ Enjoy your stay'
+                '\u2713 Checked in \u2013 Enjoy your stay'
             );
 
             status.style.color = '#1E433B';
@@ -1689,7 +1689,7 @@ function showExpiredPortal() {
 
     addLink(
         actions,
-        'â˜… Leave us a review',
+        '\u2605 Leave us a review',
         'https://g.page/r/CQaT1bSjSBAHEAE/review'
     );
 
