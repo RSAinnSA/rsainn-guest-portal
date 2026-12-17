@@ -68,3 +68,7 @@ dialog.gallery-viewer{position:fixed;inset:0;width:100%;height:100%;height:100dv
     text-decoration: underline;
 }
 
+
+/* V5 weather forecast */
+button.hero-weather{margin:0;font-weight:500;cursor:pointer}
+.weather-details{margin-top:16px;color:#0f2b26}.weather-details h2{margin:0 0 14px}.weather-details h3{margin:22px 0 10px}.weather-current{background:#0f2b26;color:#fff;border-radius:16px;padding:18px}.weather-current>small{color:#d4af37;letter-spacing:1px}.weather-current-top{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:12px 0}.weather-temperature{display:block;font-size:42px;line-height:1.2}.weather-current-top img{width:72px;height:72px;object-fit:contain}.weather-metrics,.weather-sun{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}.weather-metrics{border-top:1px solid #ffffff40;padding-top:14px}.weather-metrics small{color:#f4efe6}.weather-day{display:grid;grid-template-columns:minmax(0,1fr) 42px minmax(0,1fr);align-items:center;gap:8px;background:#f4efe6;border-radius:12px;padding:12px;margin:8px 0;font-size:13px}.weather-day img{width:42px;height:42px;object-fit:contain}.weather-day-values{text-align:right}.weather-sun>div{background:#f4efe6;border-radius:12px;padding:12px;text-align:center}.weather-advice{background:#f4efe6;border-left:3px solid #d4af37;padding:12px;border-radius:6px;font-size:13px}.weather-note{font-size:11px;color:#53665e;margin:12px 0}.weather-detail-credit{display:block;text-align:center;font-size:10px;color:#53665e;margin-top:16px}
