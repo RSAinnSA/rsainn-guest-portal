@@ -51,13 +51,20 @@ dialog.gallery-viewer{position:fixed;inset:0;width:100%;height:100%;height:100dv
 .weather-separator { color: #d4af37; }
 .weather-stale { flex-basis: 100%; font-size: 10px; text-align: right; color: #f4efe6; }
 /* Discreet weather attribution below the welcome content */
-.hero-weather-credit {
+#main > .page-weather-footer {
+    position: static;
     display: block;
-    margin: 10px auto 0;
-    width: fit-content;
-    color: #53665e;
+    margin: 12px 0 0;
+    padding: 0 0 8px;
+    text-align: center;
+    background: transparent;
+}
+#main > .page-weather-footer > .page-weather-credit {
+    position: static;
+    display: inline-block;
     font-size: 10px;
     line-height: 1.5;
-    text-align: center;
+    color: #53665e;
     text-decoration: underline;
 }
+
