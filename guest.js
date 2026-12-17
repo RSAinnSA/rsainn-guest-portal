@@ -154,7 +154,61 @@ function clearWeather() {
     weatherRetryAt = 0;
 }
 
+function paintWeatherDetails() {
+    const root = main.querySelector('.weather-details');
+    if (!root) return;
+    const state = weatherState;
+    const w = state?.weather;
+    const age = Date.now() - Date.parse(state?.fetched_at);
+    const valid = portal && !isExpired(portal) && state?.slug === portal.property.slug && Number.isFinite(w?.current?.temperature) && age <= 3600000;
+    const key = valid ? state.fetched_at + ':' + (Date.now() >= Date.parse(state.expires_at)) : 'unavailable';
+    if (root.dataset.weatherKey === key) return;
+    root.dataset.weatherKey = key;
+    root.replaceChildren();
+    if (!valid) {
+        root.append(el('p', 'Current weather is temporarily unavailable. Please try again shortly.'));
+        return;
+    }
+    const c = w.current;
+    const fmt = (n, suffix = '') => Number.isFinite(n) ? Math.round(n) + suffix : 'Unavailable';
+    const temp = n => fmt(n, '\u00b0C');
+    const icon = (url, alt) => {
+        const img = el('img'); img.alt = alt || 'Weather'; img.referrerPolicy = 'no-referrer';
+        try { const u = new URL(url); if (u.protocol === 'https:' && u.hostname === 'cdn.weatherapi.com') img.src = u.href; } catch {}
+        return img;
+    };
+    const metric = (label, value) => { const item = el('div'); item.append(el('small', label), el('strong', value)); return item; };
+    const date = new Intl.DateTimeFormat('en-CA', {timeZone:'Africa/Johannesburg',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date());
+    const part = t => date.find(p => p.type === t)?.value;
+    const today = `${part('year')}-${part('month')}-${part('day')}`;
+    const days = (w.forecast || []).filter(d => d.date >= today).slice(0,3);
+    const day = days.find(d => d.date === today);
+    root.append(el('h2', 'Weather in ' + (w.location?.name || portal.property.name)));
+    const card = el('div', null, 'weather-current');
+    card.append(el('small', 'CURRENT CONDITIONS'));
+    const top = el('div', null, 'weather-current-top');
+    const words = el('div'); words.append(el('strong', temp(c.temperature), 'weather-temperature'), el('div', c.condition || 'Weather'), el('small', 'Feels like ' + temp(c.feels_like)));
+    top.append(words, icon(c.icon,c.condition)); card.append(top);
+    const metrics = el('div', null, 'weather-metrics');
+    metrics.append(metric('Wind', fmt(c.wind_speed,' km/h') + ' ' + (c.wind_direction || '')), metric('Humidity',fmt(c.humidity,'%')),metric('Rain chance today',fmt(day?.rain_chance,'%')),metric('Current UV index',fmt(c.uv_index)));
+    card.append(metrics); root.append(card,el('h3','3-day forecast'));
+    for (const d of days) {
+        const row = el('div',null,'weather-day'); const label = el('div');
+        label.append(el('strong',d.date === today ? 'Today' : new Intl.DateTimeFormat('en-GB',{weekday:'long',day:'numeric',month:'short',timeZone:'UTC'}).format(new Date(d.date+'T12:00:00Z'))),el('small',d.condition || 'Weather'));
+        const values = el('div',null,'weather-day-values'); values.append(el('strong',temp(d.max_temperature)+' / '+temp(d.min_temperature)),el('small',fmt(d.rain_chance,'%')+' rain'));
+        row.append(label,icon(d.icon,d.condition),values); root.append(row);
+    }
+    if (!days.length) root.append(el('p','Forecast temporarily unavailable.'));
+    if (day) {
+        root.append(el('h3','Plan your day')); const sun = el('div',null,'weather-sun'); sun.append(metric('Sunrise',day.sunrise || 'Unavailable'),metric('Sunset',day.sunset || 'Unavailable')); root.append(sun);
+        if (day.uv_index >= 3) root.append(el('p','Forecast UV index: '+fmt(day.uv_index)+'. Use sunscreen, protective clothing and shade.','weather-advice'));
+    }
+    root.append(el('small','Data retrieved: '+new Intl.DateTimeFormat('en-GB',{timeZone:'Africa/Johannesburg',dateStyle:'medium',timeStyle:'short'}).format(new Date(state.fetched_at))+' SAST'+(state.stale || Date.now() >= Date.parse(state.expires_at) ? ' (cached)' : ''),'weather-note'),el('small','Forecasts may change. Check local warnings and lifeguard advice before swimming or outdoor activities.','weather-note'));
+    const credit = el('a','Weather data by WeatherAPI.com','weather-detail-credit'); credit.href='https://www.weatherapi.com/'; credit.target='_blank'; credit.rel='noopener noreferrer'; root.append(credit);
+}
+
 function paintWeather() {
+    paintWeatherDetails();
     const pill = main.querySelector('.hero-weather');
     if (!pill) return;
     const credit = main.querySelector('.page-weather-credit');
@@ -162,7 +216,7 @@ function paintWeather() {
     const w = state?.weather;
     if (!portal || isExpired(portal) || state?.slug !== portal.property.slug ||
         !Number.isFinite(w?.current?.temperature) ||
-        Date.now() - Date.parse(state.fetched_at) > 3 * 60 * 60 * 1000) {
+        Date.now() - Date.parse(state.fetched_at) > 60 * 60 * 1000) {
         pill.hidden = true;
         if (credit) credit.hidden = true;
         return;
@@ -193,7 +247,7 @@ function paintWeather() {
 }
 
 async function refreshWeather() {
-    if (!portal || isExpired(portal) || document.hidden || !main.querySelector('.hero-weather')) return;
+    if (!portal || isExpired(portal) || document.hidden || !main.querySelector('.hero-weather, .weather-details')) return;
     const slug = portal.property.slug;
     paintWeather();
     if (weatherPending || Date.now() < weatherRetryAt ||
@@ -238,7 +292,9 @@ function welcomeImage(root) {
     const overlay = el('div', null, 'hero-overlay');
     overlay.append(el('small', 'YOUR SOUTH COAST ESCAPE'), el('h1', greeting(), 'hero-greeting'), el('p', portal.property.name + (portal.property.name === 'Driftsands 108' ? ' \u2013 Uvongo Beach' : '')));
     frame.append(overlay);
-    const pill = el('div', null, 'hero-weather');
+    const clickable = hasCheckedIn() && portal.sections.some(s => s.tab === 'info' && s.section_key === 'weather');
+    const pill = el(clickable ? 'button' : 'div', null, 'hero-weather');
+    if (clickable) { pill.type = 'button'; pill.onclick = () => go('info', 'weather'); pill.setAttribute('aria-label', 'Open weather forecast'); }
     pill.hidden = true;
     frame.append(pill);
     root.append(frame);
@@ -521,6 +577,12 @@ function section(s) {
     d.id = 'section-' + s.section_key;
 
     d.append(el('summary', s.title));
+    if (s.tab === 'info' && s.section_key === 'weather') {
+        d.append(el('div', 'Loading weather...', 'weather-details'));
+        d.addEventListener('toggle', () => { if (d.open) void refreshWeather(); });
+        queueMicrotask(refreshWeather);
+        return d;
+    }
 
     if (s.subtitle) {
         d.append(el('p', s.subtitle));
