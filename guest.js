@@ -833,7 +833,7 @@ function section(s) {
         list.style.gap = '8px';
         for (const [label, filename] of documents) {
             const url = new URL('policies/' + filename, location.href);
-            const a = link(label + ' â€º', url.href);
+            const a = link(label, url.href);
             if (!a) continue;
             Object.assign(a.style, {
                 display: 'block', padding: '14px 16px',
