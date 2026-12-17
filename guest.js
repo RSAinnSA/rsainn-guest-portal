@@ -283,7 +283,7 @@ async function refreshWeather() {
     }
 }
 /* =========================================
-   V6 â€” DYNAMIC STAY STATUS
+   V6 \u2014 DYNAMIC STAY STATUS
    ========================================= */
 
 function getStayStatus() {
@@ -295,13 +295,13 @@ function getStayStatus() {
     if (owner) {
         return {
             stage: 'stay',
-            icon: 'âœ“',
-            text: '3 nights remaining Â· Enjoy your stay!'
+            icon: '\u2713',
+            text: '3 nights remaining \u00b7 Enjoy your stay!'
         };
     }
 
     if (g.check_out_status === 'confirmed') {
-        return {stage: 'departed', icon: 'âœ“', text: 'Checked out Â· Thank you for staying with RSAinn!'};
+        return {stage: 'departed', icon: '\u2713', text: 'Checked out \u00b7 Thank you for staying with RSAinn!'};
     }
 
     const now = Date.now();
@@ -341,8 +341,8 @@ function getStayStatus() {
     ) {
         return {
             stage: 'departure',
-            icon: 'âœ“',
-            text: hasCheckedIn() ? 'Check-out today Â· Confirm departure â€º' : 'Departure day Â· Contact your host if needed'
+            icon: '\u2713',
+            text: hasCheckedIn() ? 'Check-out today \u00b7 Confirm departure \u203a' : 'Departure day \u00b7 Contact your host if needed'
         };
     }
 
@@ -351,30 +351,30 @@ function getStayStatus() {
         if (nightsRemaining === 1) {
             return {
                 stage: 'stay',
-                icon: 'â˜¾',
-                text: '1 night remaining Â· Enjoy your final night!'
+                icon: '\u263e',
+                text: '1 night remaining \u00b7 Enjoy your final night!'
             };
         }
 
         if (Number.isFinite(nightsRemaining)) {
             return {
                 stage: 'stay',
-                icon: 'â˜¾',
-                text: `${nightsRemaining} nights remaining Â· Enjoy your stay!`
+                icon: '\u263e',
+                text: `${nightsRemaining} nights remaining \u00b7 Enjoy your stay!`
             };
         }
 
         return {
             stage: 'stay',
-            icon: 'âœ“',
-            text: 'Checked in Â· Enjoy your stay!'
+            icon: '\u2713',
+            text: 'Checked in \u00b7 Enjoy your stay!'
         };
     }
 
     if (!Number.isFinite(checkIn)) {
         return {
             stage: 'arrival',
-            icon: 'â—·',
+            icon: '\u25f7',
             text: 'We look forward to welcoming you!'
         };
     }
@@ -407,15 +407,15 @@ function getStayStatus() {
 
         return {
             stage: 'arrival',
-            icon: 'â—·',
+            icon: '\u25f7',
             text: 'Check-in opens in ' + countdown
         };
     }
 
     return {
         stage: 'ready',
-        icon: 'âœ“',
-        text: 'Check-in is open Â· Your getaway awaits!'
+        icon: '\u2713',
+        text: 'Check-in is open \u00b7 Your getaway awaits!'
     };
 }
 
@@ -881,7 +881,7 @@ function section(s) {
         d.append(el('p', (time || '').slice(0, 5)));
         if (s.section_key === 'check-out' && !owner) {
             if (g.check_out_status === 'confirmed') {
-                d.append(el('p', 'âœ“ Your departure has been confirmed. Thank you for staying!'));
+                d.append(el('p', '\u2713 Your departure has been confirmed. Thank you for staying!'));
             } else if (hasCheckedIn()) {
                 const b = styledButton('Confirm your departure', showCheckOutConfirmation);
                 d.append(b);
@@ -1189,7 +1189,7 @@ function closeConfirmation() {
     }
 }
 
-/* V7 â€” guest departure confirmation */
+/* V7 \u2014 guest departure confirmation */
 function showCheckOutConfirmation() {
     if (!portal || owner || !hasCheckedIn() || confirmationDialog) return;
     if (isExpired(portal)) { showExpiredPortal(); return; }
@@ -1230,7 +1230,7 @@ function showCheckOutConfirmation() {
             if (busy) { feedback.textContent = 'The portal is updating. Please try again shortly.'; return; }
             confirming = true;
             for (const control of [vacated, keys, notes, submit, cancel]) control.disabled = true;
-            feedback.textContent = 'Saving your departure confirmationâ€¦';
+            feedback.textContent = 'Saving your departure confirmation\u2026';
             try {
                 const result = check(await db.rpc('confirm_guest_check_out', {
                     p_token: token, p_apartment_vacated: vacated.checked,
@@ -1252,7 +1252,7 @@ function showCheckOutConfirmation() {
                 const thanks = el('dialog'); confirmationDialog = thanks;
                 thanks.setAttribute('aria-label', 'Departure confirmed');
                 Object.assign(thanks.style, {width:'calc(100% - 32px)', maxWidth:'440px', padding:'24px', borderRadius:'18px', border:'1px solid #D4AF37', background:'#F4EFE6', color:'#0F2B26', textAlign:'center'});
-                thanks.append(el('h2', 'âœ“ Thank you for staying with RSAinn!'), el('p', 'Your departure has been confirmed. Safe travels!'), styledButton('Continue', closeConfirmation));
+                thanks.append(el('h2', '\u2713 Thank you for staying with RSAinn!'), el('p', 'Your departure has been confirmed. Safe travels!'), styledButton('Continue', closeConfirmation));
                 thanks.addEventListener('cancel', e => { e.preventDefault(); closeConfirmation(); });
                 document.body.append(thanks); thanks.showModal();
             } catch (error) {
