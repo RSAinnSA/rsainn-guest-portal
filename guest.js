@@ -825,13 +825,18 @@ function section(s) {
     d.id = 'section-' + s.section_key;
 
     d.append(el('summary', s.title));
+
+    if (s.section_key === 'emergency') {
+        renderEmergencyInformation(d);
+        return d;
+    }
+
     if (s.tab === 'info' && s.section_key === 'weather') {
         d.append(el('div', 'Loading weather...', 'weather-details'));
         d.addEventListener('toggle', () => { if (d.open) void refreshWeather(); });
         queueMicrotask(refreshWeather);
         return d;
     }
-
     if (s.subtitle) {
         d.append(el('p', s.subtitle));
     }
@@ -2606,3 +2611,225 @@ setInterval(() => {
     }
 
 }, 1000);
+
+function renderEmergencyInformation(root) {
+
+    const container = el('div');
+
+    Object.assign(container.style, {
+        display: 'grid',
+        gap: '14px',
+        marginTop: '16px'
+    });
+
+    function card(title, background, color) {
+
+        const panel = el('div');
+
+        Object.assign(panel.style, {
+            background: background || '#FFFFFF',
+            color: color || '#0F2B26',
+            padding: '18px',
+            borderRadius: '18px',
+            border: '1px solid #D9DED9',
+            display: 'grid',
+            gap: '10px',
+            boxSizing: 'border-box'
+        });
+
+        const heading = el('strong', title);
+
+        heading.style.fontSize = '18px';
+
+        panel.append(heading);
+
+        container.append(panel);
+
+        return panel;
+    }
+
+    function action(label, url, background, color) {
+
+        const a = el('a', label);
+
+        a.href = url;
+
+        Object.assign(a.style, {
+            display: 'block',
+            padding: '14px',
+            background: background || '#1E433B',
+            color: color || '#FFFFFF',
+            borderRadius: '12px',
+            textDecoration: 'none',
+            textAlign: 'center',
+            fontWeight: '600',
+            boxSizing: 'border-box'
+        });
+
+        if (url.startsWith('https://')) {
+            a.target = '_blank';
+            a.rel = 'noopener noreferrer';
+        }
+
+        return a;
+    }
+
+    function directions(query) {
+
+        return action(
+            'Get directions',
+            'https://www.google.com/maps/search/?api=1&query='
+            + encodeURIComponent(query)
+        );
+    }
+
+    // LIFE-THREATENING EMERGENCY
+
+    const emergency = card(
+        'Life-threatening emergency',
+        '#FCE8E6',
+        '#A51D20'
+    );
+
+    emergency.style.borderColor = '#D99A96';
+
+    emergency.append(
+        el('p', '112 - Emergency number from a mobile phone.'),
+        action('Call 112', 'tel:112', '#B91C1C')
+    );
+
+    // PROPERTY ADDRESS
+
+    const address =
+        'Driftsands - Unit 108, 79 Colin Street, ' +
+        'Uvongo, KwaZulu-Natal, South Africa';
+
+    const property = card(
+        'Your current accommodation',
+        '#0F2B26',
+        '#F4EFE6'
+    );
+
+    const propertyName = el(
+        'strong',
+        'Driftsands - Unit 108'
+    );
+
+    propertyName.style.color = '#D4AF37';
+
+    property.append(
+        propertyName,
+        el('p', '79 Colin Street'),
+        el('p', 'Uvongo, KwaZulu-Natal, South Africa'),
+        el(
+            'p',
+            'Provide this address and your unit number ' +
+            'when requesting emergency assistance.'
+        )
+    );
+
+    const copy = el('button', 'Copy property address');
+
+    copy.type = 'button';
+
+    Object.assign(copy.style, {
+        background: '#1E433B',
+        color: '#FFFFFF',
+        padding: '14px',
+        borderRadius: '12px'
+    });
+
+    copy.onclick = async () => {
+
+        try {
+
+            await navigator.clipboard.writeText(address);
+
+            copy.textContent = 'Address copied';
+
+        } catch {
+
+            window.prompt('Copy this address:', address);
+
+        }
+
+    };
+
+    property.append(
+        copy,
+        directions(address)
+    );
+
+    // HOSPITAL
+
+    const hospital = card('Shelly Beach Hospital');
+
+    hospital.append(
+        el('p', 'Hospital and emergency medical care.'),
+        el('p', 'Flamingo Road, Shelly Beach'),
+        action('Call +27 87 087 6115', 'tel:+27870876115'),
+        directions('Shelly Beach Hospital, South Africa')
+    );
+
+    // AMBULANCE
+
+    const ambulance = card('Netcare 911');
+
+    ambulance.append(
+        el(
+            'p',
+            '24-hour emergency medical response ' +
+            'and ambulance service.'
+        ),
+        action('Call 082 911', 'tel:082911')
+    );
+
+    // POLICE
+
+    const police = card('SAPS Margate Police Station');
+
+    police.append(
+        el('p', 'Margate, KwaZulu-Natal'),
+        action('Call 10111', 'tel:10111'),
+        action('Call local station', 'tel:+27393129800'),
+        directions('SAPS Margate Police Station, South Africa')
+    );
+
+    // PHARMACY
+
+    const pharmacy = card('Uvongo Pharmacy');
+
+    pharmacy.append(
+        el('p', 'Marine Drive, Uvongo'),
+        directions('Uvongo Pharmacy, South Africa')
+    );
+
+    // PROPERTY EMERGENCY
+
+    const assistance = card(
+        'RSAinn Property Emergency',
+        '#0F2B26',
+        '#F4EFE6'
+    );
+
+    assistance.append(
+        el(
+            'p',
+            'For urgent property-related assistance, ' +
+            'including access problems, security concerns, ' +
+            'water supply issues and electrical problems.'
+        ),
+        el(
+            'p',
+            'For life-threatening emergencies, call 112 first.'
+        )
+    );
+
+    // Reuse existing host contact functionality.
+    // This preserves personalised host contact overrides.
+
+    contact(assistance);
+
+    root.append(container);
+
+}
