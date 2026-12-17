@@ -282,7 +282,207 @@ async function refreshWeather() {
         if (weatherPending === request) weatherPending = null;
     }
 }
+/* =========================================
+   V6 — DYNAMIC STAY STATUS
+   ========================================= */
 
+function getStayStatus() {
+
+    const g = portal?.guest;
+
+    if (!g) return null;
+
+    if (owner) {
+        return {
+            stage: 'stay',
+            icon: '✓',
+            text: '3 nights remaining · Enjoy your stay!'
+        };
+    }
+
+    const now = Date.now();
+
+    const checkIn = Date.parse(
+        g.check_in_date + 'T' +
+        (g.check_in_time || '14:00').slice(0, 5) +
+        ':00+02:00'
+    );
+
+    const today = new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'Africa/Johannesburg',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit'
+    }).formatToParts(new Date());
+
+    const part = type =>
+        today.find(p => p.type === type)?.value;
+
+    const todayDate =
+        `${part('year')}-${part('month')}-${part('day')}`;
+
+    const nightsRemaining = Math.max(
+        0,
+        Math.round(
+            (
+                Date.parse(g.check_out_date + 'T00:00:00Z') -
+                Date.parse(todayDate + 'T00:00:00Z')
+            ) / 86400000
+        )
+    );
+
+    if (
+        g.check_out_date &&
+        todayDate >= g.check_out_date
+    ) {
+        return {
+            stage: 'departure',
+            icon: '✓',
+            text: 'Check-out today · View instructions'
+        };
+    }
+
+    if (hasCheckedIn()) {
+
+        if (nightsRemaining === 1) {
+            return {
+                stage: 'stay',
+                icon: '☾',
+                text: '1 night remaining · Enjoy your final night!'
+            };
+        }
+
+        if (Number.isFinite(nightsRemaining)) {
+            return {
+                stage: 'stay',
+                icon: '☾',
+                text: `${nightsRemaining} nights remaining · Enjoy your stay!`
+            };
+        }
+
+        return {
+            stage: 'stay',
+            icon: '✓',
+            text: 'Checked in · Enjoy your stay!'
+        };
+    }
+
+    if (!Number.isFinite(checkIn)) {
+        return {
+            stage: 'arrival',
+            icon: '◷',
+            text: 'We look forward to welcoming you!'
+        };
+    }
+
+    if (now < checkIn) {
+
+        const remaining = Math.ceil(
+            (checkIn - now) / 1000
+        );
+
+        const days = Math.floor(remaining / 86400);
+
+        const hours = Math.floor(
+            (remaining % 86400) / 3600
+        );
+
+        const minutes = Math.floor(
+            (remaining % 3600) / 60
+        );
+
+        const seconds = remaining % 60;
+
+        const pad = n => String(n).padStart(2, '0');
+
+        const countdown =
+            (days > 0 ? `${days}d ` : '') +
+            `${pad(hours)}h ` +
+            `${pad(minutes)}m ` +
+            `${pad(seconds)}s`;
+
+        return {
+            stage: 'arrival',
+            icon: '◷',
+            text: 'Check-in opens in ' + countdown
+        };
+    }
+
+    return {
+        stage: 'ready',
+        icon: '✓',
+        text: 'Check-in is open · Your getaway awaits!'
+    };
+}
+
+
+function appendStayStatus(root) {
+
+    const bar = el('button', null, 'stay-status-bar');
+
+    bar.type = 'button';
+
+    bar.append(
+        el('span', '', 'status-icon'),
+        el('span', '', 'status-text')
+    );
+
+    bar.onclick = () => {
+
+        if (!portal || owner) return;
+
+        if (isExpired(portal)) {
+            showExpiredPortal();
+            return;
+        }
+
+        const status = getStayStatus();
+
+        if (status?.stage === 'departure' && hasCheckedIn()) {
+            go('stay', 'check-out');
+        }
+
+        if (status?.stage === 'ready') {
+            startArrival();
+        }
+    };
+
+    root.append(bar);
+
+    updateStayStatus();
+}
+
+
+function updateStayStatus() {
+
+    const bar = main.querySelector('.stay-status-bar');
+
+    if (!bar || !portal || isExpired(portal)) return;
+
+    const status = getStayStatus();
+
+    if (!status) return;
+
+    bar.dataset.stage = status.stage;
+
+    bar.querySelector('.status-icon').textContent =
+        status.icon;
+
+    bar.querySelector('.status-text').textContent =
+        status.text;
+
+    const actionable = !owner && (
+        status.stage === 'ready' ||
+        (status.stage === 'departure' && hasCheckedIn())
+    );
+
+    bar.disabled = !actionable;
+
+    bar.style.cursor =
+        actionable ? 'pointer' : 'default';
+
+    bar.style.opacity = '1';
+}
 function welcomeImage(root) {
     const frame = el('div', null, 'daily-hero');
     const h = portal.hero;
