@@ -157,7 +157,7 @@ function clearWeather() {
 function paintWeather() {
     const pill = main.querySelector('.hero-weather');
     if (!pill) return;
-    const credit = main.querySelector('.hero-weather-credit');
+    const credit = main.querySelector('.page-weather-credit');
     const state = weatherState;
     const w = state?.weather;
     if (!portal || isExpired(portal) || state?.slug !== portal.property.slug ||
@@ -247,12 +247,14 @@ function welcomeImage(root) {
 }
 function appendWeatherCredit() {
     if (!main.querySelector('.hero-weather')) return;
-    const attribution = el('a', 'Weather data by WeatherAPI.com', 'hero-weather-credit');
+    const attribution = el('a', 'Weather data by WeatherAPI.com', 'page-weather-credit');
     attribution.href = 'https://www.weatherapi.com/';
     attribution.target = '_blank';
     attribution.rel = 'noopener noreferrer';
     attribution.hidden = true;
-    main.append(attribution);
+    const footer = el('footer', null, 'page-weather-footer');
+    footer.append(attribution);
+    main.append(footer);
     paintWeather();
 }
 function galleryPanel() {
