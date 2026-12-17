@@ -814,6 +814,38 @@ function section(s) {
         );
     }
 
+    // V9 â€” policy documents (public static HTML, no guest token).
+    if (s.tab === 'info' && s.section_key === 'policies') {
+        const documents = [
+            ['Guest Policies & House Rules', 'house-rules.html'],
+            ['Terms & Conditions', 'terms-and-conditions.html'],
+            ['Safety & Liability Notice', 'safety-liability.html'],
+            ['Cancellation & Refund Policy', 'cancellation-refund.html'],
+            ['Pricing & Fees Notice', 'pricing-fees.html'],
+            ['Privacy & POPIA Notice', 'privacy-popia.html'],
+            ['POPIA Information', 'popia-information.html'],
+            ['Photo Disclaimer', 'photo-disclaimer.html'],
+            ['Copyright & Content Notice', 'copyright-content.html'],
+            ['Contact & Business Information', 'contact-business.html']
+        ];
+        const list = el('div');
+        list.style.display = 'grid';
+        list.style.gap = '8px';
+        for (const [label, filename] of documents) {
+            const url = new URL('policies/' + filename, location.href);
+            const a = link(label + ' â€º', url.href);
+            if (!a) continue;
+            Object.assign(a.style, {
+                display: 'block', padding: '14px 16px',
+                borderRadius: '10px', background: '#0F2B26',
+                color: '#D4AF37', border: '1px solid #D4AF37',
+                textDecoration: 'none', fontWeight: '600'
+            });
+            list.append(a);
+        }
+        d.append(list);
+    }
+
     const p = portal.property;
     const g = portal.guest;
 
