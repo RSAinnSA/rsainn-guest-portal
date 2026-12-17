@@ -1,1033 +1,1969 @@
-
 'use strict';
 
-const $ = id => document.getElementById(id);
+const main = document.getElementById('main');
+const nav = document.getElementById('nav');
 
-const el = (tag, text) => {
+const owner = location.pathname.endsWith('/preview.html');
+const token = new URLSearchParams(location.hash.slice(1)).get('g');
+
+let portal;
+let tab = 'home';
+let busy = false;
+let confirming = false;
+let arrivalStarted = false;
+let confirmationDialog = null;
+let rawSnapshot = '';
+let galleryOpen = false;
+const mediaCache = new Map();
+let mediaGeneration = 0;
+
+
+const arrivalKeys = [
+    'key-collection',
+    'directions',
+    'check-in'
+];
+
+const el = (tag, text, cls) => {
     const n = document.createElement(tag);
-
-    if (text != null) {
-        n.textContent = text;
-    }
-
+    if (text != null) n.textContent = text;
+    if (cls) n.className = cls;
     return n;
 };
 
-const check = r => {
-    if (r.error) {
-        throw Error(r.error.message);
+function link(label, url) {
+    try {
+        const u = new URL(url);
+
+        if (!['https:', 'http:', 'tel:', 'mailto:'].includes(u.protocol)) {
+            return null;
+        }
+
+        const a = el('a', label, 'action');
+        a.href = u.href;
+        a.rel = 'noopener noreferrer';
+
+        if (u.protocol.startsWith('http')) {
+            a.target = '_blank';
+        }
+
+        return a;
+    } catch {
+        return null;
     }
+}
 
-    return r.data;
-};
+function addLink(root, label, url) {
+    const a = link(label, url);
+    if (a) root.append(a);
+}
 
-let props = [];
-let sections = [];
-let attractions = [];
-let gallery = [];
-let role = '';
-let generation = 0;
-
-/* =========================================
-   CMS FIELD CONFIGURATION
-   ========================================= */
-
-const schemas = {
-
-    properties: [
-        ['name', 'Property name'],
-        ['address', 'Address'],
-        ['description', 'Description', 'textarea'],
-        ['check_in_time', 'Check-in time', 'time'],
-        ['check_out_time', 'Checkout time', 'time'],
-        ['host_name', 'Host name'],
-        ['host_phone', 'Host phone (+27…)', 'tel'],
-        ['host_email', 'Host email', 'email'],
-        ['wifi_name', 'Wi-Fi network'],
-        ['wifi_password', 'Wi-Fi password'],
-        ['directions_url', 'Directions URL', 'url'],
-        ['website_url', 'Website URL', 'url']
-    ],
-
-    portal_sections: [
-        ['title', 'Title'],
-        ['subtitle', 'Subtitle'],
-        ['content', 'Instructions / content', 'textarea'],
-        ['image_url', 'Photograph', 'media'],
-        ['action_label', 'Button label'],
-        ['action_url', 'Button URL', 'url'],
-        ['sort_order', 'Display order', 'number'],
-        ['visible', 'Visible', 'checkbox']
-    ],
-
-    local_attractions: [
-        ['category', 'Category', 'category'],
-        ['name', 'Name'],
-        ['description', 'Description', 'textarea'],
-        ['address', 'Address'],
-        ['distance', 'Distance'],
-        ['contact_number', 'Contact number'],
-        ['website_url', 'Website URL', 'url'],
-        ['directions_url', 'Directions URL', 'url'],
-        ['image_url', 'Photograph', 'media'],
-        ['sort_order', 'Display order', 'number'],
-        ['visible', 'Visible', 'checkbox']
-    ],
-
-    property_gallery: [
-        ['image_url', 'Photograph', 'media'],
-        ['title', 'Title'],
-        ['caption', 'Caption', 'textarea'],
-        ['sort_order', 'Display order', 'number'],
-        ['visible', 'Visible', 'checkbox']
-    ]
-};
-
-/* =========================================
-   CONTENT EDITOR
-   ========================================= */
-
-function editor(table, row, root) {
-
-    const f = el('form');
-    const msg = el('p');
-
-    msg.setAttribute('role', 'status');
-
-    const fields = schemas[table];
-    const uploads = {};
-
-    for (const [key, label, type] of fields) {
-
-        const l = el('label', label);
-
-        let input;
-
-        /* Photograph upload field */
-
-        if (type === 'media') {
-
-            input = el('input');
-            input.type = 'hidden';
-            input.value = row[key] || '';
-
-            const picker = el('input');
-
-            picker.type = 'file';
-            picker.accept =
-                'image/jpeg,image/png,image/webp';
-
-            uploads[key] = picker;
-
-            l.append(picker);
-
-            const note = el(
-                'p',
-                row[key]
-                    ? 'Existing photograph retained unless replaced.'
-                    : 'Choose a photograph from your device.'
-            );
-
-            l.append(note);
-
-            const clear = el(
-                'button',
-                'Remove photograph'
-            );
-
-            clear.type = 'button';
-
-            clear.onclick = () => {
-
-                input.value = '';
-                picker.value = '';
-
-                note.textContent =
-                    'Photograph will be removed on save.';
-            };
-
-            l.append(clear);
-
-        /* Attraction category selector */
-
-        } else if (type === 'category') {
-
-            input = el('select');
-
-            for (
-                const c of [
-                    'beaches',
-                    'restaurants',
-                    'activities',
-                    'attractions',
-                    'shopping'
-                ]
-            ) {
-
-                const o = el('option', c);
-
-                o.value = c;
-
-                input.append(o);
-            }
-
-            if (
-                row[key] &&
-                !Array.from(input.options).some(
-                    o => o.value === row[key]
-                )
-            ) {
-
-                const o = el(
-                    'option',
-                    row[key]
-                );
-
-                o.value = row[key];
-
-                input.append(o);
-            }
-
-        /* Standard input fields */
-
-        } else {
-
-            input = el(
-                type === 'textarea'
-                    ? 'textarea'
-                    : 'input'
-            );
-
-            if (type !== 'textarea') {
-                input.type = type || 'text';
-            } else {
-                input.rows = 5;
-            }
-        }
-
-        input.name = key;
-
-        if (type === 'checkbox') {
-
-            input.checked = row[key] ?? true;
-
-        } else {
-
-            input.value =
-                type === 'time'
-                    ? (row[key] || '').slice(0, 5)
-                    : row[key] ?? (
-                        type === 'number'
-                            ? 0
-                            : type === 'category'
-                                ? 'beaches'
-                                : ''
-                    );
-        }
-
-        if (
-            (
-                ['name', 'title'].includes(key) &&
-                table !== 'property_gallery'
-            ) ||
-            type === 'time'
-        ) {
-            input.required = true;
-        }
-
-        l.append(input);
-
-        f.append(l);
+function image(root, url, alt) {
+    if (!url) return;
+    if (url.startsWith('private:')) {
+        const i = el('img');
+        i.dataset.mediaPath = url.slice(8);
+        i.alt = alt || '';
+        i.loading = 'lazy';
+        i.referrerPolicy = 'no-referrer';
+        i.hidden = true;
+        root.append(i);
+        return;
     }
+    try {
+        const u = new URL(url, location.href);
+        if (u.protocol !== 'https:' && u.origin !== location.origin) return;
+        const i = el('img');
+        i.src = u.href;
+        i.alt = alt || '';
+        i.loading = 'lazy';
+        i.referrerPolicy = 'no-referrer';
+        root.append(i);
+    } catch {}
+}
 
-    /* Save button */
-
-    const b = el(
-        'button',
-        row.id
-            ? 'Save changes'
-            : 'Add entry'
-    );
-
-    b.type = 'submit';
-
-    f.append(b, msg);
-
-    /* Property settings permissions */
-
-    if (
-        table === 'properties' &&
-        !['owner', 'admin'].includes(role)
-    ) {
-
-        for (const i of f.elements) {
-            i.disabled = true;
-        }
-
-        msg.textContent =
-            'Only owners and admins may edit property settings.';
-    }
-
-    const pid = $('property').value;
-
-    /* Save content */
-
-    f.onsubmit = async e => {
-
-        e.preventDefault();
-
-        b.disabled = true;
-
-        msg.textContent = 'Saving…';
-
+function bindMedia(root, scope, key, photoAnchor = null) {
+    let running = false;
+    let complete = false;
+    const hydrate = async () => {
+        if (running || complete || !root.isConnected || !portal) return;
+        running = true;
+        const generation = mediaGeneration;
+        const data = portal;
         try {
-
-            const v = {};
-
-            for (const [key, , type] of fields) {
-
-                const i = f.elements[key];
-
-                v[key] =
-                    type === 'checkbox'
-                        ? i.checked
-                        : type === 'number'
-                            ? Number(i.value)
-                            : i.value.trim() || null;
-
-                /* Upload private photograph */
-
-                if (
-                    type === 'media' &&
-                    uploads[key].files[0]
-                ) {
-
-                    const file =
-                        uploads[key].files[0];
-
-                    const ext = {
-                        'image/jpeg': 'jpg',
-                        'image/png': 'png',
-                        'image/webp': 'webp'
-                    }[file.type];
-
-                    if (
-                        !ext ||
-                        file.size > 10485760
-                    ) {
-                        throw Error(
-                            'Choose JPG, PNG or WebP up to 10 MB.'
-                        );
-                    }
-
-                    const path =
-                        pid + '/' +
-                        crypto.randomUUID() +
-                        '.' + ext;
-
-                    check(
-                        await db.storage
-                            .from('portal-media')
-                            .upload(
-                                path,
-                                file,
-                                {
-                                    contentType:
-                                        file.type
-                                }
-                            )
-                    );
-
-                    v[key] = 'private:' + path;
-                }
-
-                if (
-                    key === 'image_url' &&
-                    table === 'property_gallery' &&
-                    !v[key]
-                ) {
-                    throw Error(
-                        'Choose a photograph.'
-                    );
-                }
-
-                if (
-                    type === 'url' &&
-                    v[key] &&
-                    new URL(v[key]).protocol !== 'https:'
-                ) {
-                    throw Error(
-                        'Please use HTTPS URLs.'
-                    );
+            const result = await resolveMedia(data, scope, key);
+            if (!root.isConnected || generation !== mediaGeneration || !portal || isExpired(portal)) return;
+            for (const img of root.querySelectorAll('img[data-media-path]')) {
+                const url = result.urls[img.dataset.mediaPath];
+                if (url) {
+                    img.addEventListener('error', async () => {
+                        if (!img.isConnected || !portal || isExpired(portal)) return;
+                        try {
+                            mediaCache.delete(scope + ':' + (key || ''));
+                            const fresh = await resolveMedia(portal, scope, key);
+                            if (img.isConnected && generation === mediaGeneration && fresh.urls[img.dataset.mediaPath]) img.src = fresh.urls[img.dataset.mediaPath];
+                        } catch {}
+                    }, {once:true});
+                    img.src = url; img.hidden = false;
                 }
             }
-
-            /* Update existing record */
-
-            if (row.id) {
-
-                let q = db
-                    .from(table)
-                    .update(v)
-                    .eq('id', row.id);
-
-                if (table !== 'properties') {
-
-                    q = q.eq(
-                        'property_id',
-                        pid
-                    );
+            if (photoAnchor) {
+                for (const r of result.extra || []) {
+                    const url = result.urls[r.storage_path];
+                    if (!url) continue;
+                    const figure = el('div');
+                    image(figure, url, r.caption);
+                    const photo = figure.querySelector('img');
+                    if (photo) photo.loading = 'eager';
+                    if (r.caption) figure.append(el('p', r.caption));
+                    photoAnchor.append(figure);
                 }
-
-                check(
-                    await q
-                        .select('id')
-                        .single()
-                );
-
-            /* Create new record */
-
-            } else {
-
-                check(
-                    await db
-                        .from(table)
-                        .insert({
-                            ...v,
-                            property_id: pid
-                        })
-                        .select('id')
-                        .single()
-                );
             }
-
-            msg.textContent =
-                'Saved successfully.';
-
-            if ($('property').value === pid) {
-
-                await load();
-
-                $('status').textContent =
-                    'Changes saved successfully.';
+            complete = true;
+        } catch (e) {
+            console.warn('Selected media unavailable', e);
+            if (root.isConnected && generation === mediaGeneration) {
+                const retry = styledButton('Retry photographs', () => { retry.remove(); hydrate(); }, true);
+                root.append(retry);
             }
-
-        } catch (err) {
-
-            msg.textContent = err.message;
-
-        } finally {
-
-            b.disabled = false;
-        }
+        } finally { running = false; }
     };
+    if (root.tagName === 'DETAILS') {
+        root.addEventListener('toggle', () => { if (root.open) hydrate(); });
+    } else {
+        queueMicrotask(hydrate);
+    }
+}
 
-    root.append(f);
+function greeting() {
+    const hour = Number(new Intl.DateTimeFormat('en-GB', {timeZone:'Africa/Johannesburg',hour:'2-digit',hourCycle:'h23'}).format(new Date()));
+    return (hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening') + ', ' + (portal.guest.first_name || 'guest');
+}
+/* =========================================
+   HERO WEATHER â€” independent of portal rendering
+   ========================================= */
+let weatherState = null;
+let weatherPending = null;
+let weatherRetryAt = 0;
+let weatherEpoch = 0;
 
-    /* Additional page photographs */
+function clearWeather() {
+    weatherEpoch++;
+    weatherState = null;
+    weatherPending = null;
+    weatherRetryAt = 0;
+}
 
-    if (
-        table === 'portal_sections' &&
-        row.id
+function paintWeather() {
+    const pill = main.querySelector('.hero-weather');
+    if (!pill) return;
+    const state = weatherState;
+    const w = state?.weather;
+    if (!portal || isExpired(portal) || state?.slug !== portal.property.slug ||
+        !Number.isFinite(w?.current?.temperature) ||
+        Date.now() - Date.parse(state.fetched_at) > 3 * 60 * 60 * 1000) {
+        pill.hidden = true;
+        return;
+    }
+    const today = new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'Africa/Johannesburg', year: 'numeric', month: '2-digit', day: '2-digit'
+    }).formatToParts(new Date());
+    const part = type => today.find(p => p.type === type)?.value;
+    const day = w.forecast?.find(d => d.date === `${part('year')}-${part('month')}-${part('day')}`);
+    const stale = state.stale || Date.now() >= Date.parse(state.expires_at);
+    const icon = el('img');
+    icon.alt = w.current.condition || 'Weather';
+    icon.referrerPolicy = 'no-referrer';
+    try {
+        const u = new URL(w.current.icon);
+        if (u.protocol === 'https:' && u.hostname === 'cdn.weatherapi.com') icon.src = u.href;
+    } catch {}
+    pill.replaceChildren();
+    if (icon.hasAttribute('src')) pill.append(icon);
+    pill.append(el('strong', `${Math.round(w.current.temperature)}Â°C`));
+    if (Number.isFinite(day?.rain_chance)) {
+        pill.append(el('span', 'Â·', 'weather-separator'), el('span', `${day.rain_chance}% rain`));
+    }
+    if (stale) pill.append(el('span', 'Updated earlier', 'weather-stale'));
+    pill.title = `${w.current.condition || 'Weather'} Â· Today's rain probability Â· WeatherAPI.com`;
+    pill.hidden = false;
+}
+
+async function refreshWeather() {
+    if (!portal || isExpired(portal) || document.hidden || !main.querySelector('.hero-weather')) return;
+    const slug = portal.property.slug;
+    paintWeather();
+    if (weatherPending || Date.now() < weatherRetryAt ||
+        (weatherState?.slug === slug && Date.parse(weatherState.expires_at) > Date.now())) return;
+    const epoch = weatherEpoch;
+    weatherRetryAt = Date.now() + 60000;
+    const request = (async () => {
+        const headers = {'Content-Type': 'application/json', apikey: RSAINN_CONFIG.supabaseKey};
+        let body = {token};
+        if (owner) {
+            const session = check(await db.auth.getSession()).session;
+            if (!session?.access_token) throw Error('Staff session unavailable');
+            headers.Authorization = `Bearer ${session.access_token}`;
+            body = {preview: true, property_slug: slug};
+        }
+        const response = await fetch(RSAINN_CONFIG.supabaseUrl + '/functions/v1/portal-weather', {
+            method: 'POST', headers, body: JSON.stringify(body), signal: AbortSignal.timeout(12000)
+        });
+        if (!response.ok) throw Error('Weather unavailable');
+        const result = await response.json();
+        if (!result.success || !Number.isFinite(result.weather?.current?.temperature) ||
+            !Number.isFinite(Date.parse(result.fetched_at)) || !Number.isFinite(Date.parse(result.expires_at))) throw Error('Weather unavailable');
+        if (epoch !== weatherEpoch || !portal || isExpired(portal) || portal.property.slug !== slug) return;
+        weatherState = {...result, slug};
+        if (result.stale) weatherRetryAt = Date.now() + 5 * 60000;
+        paintWeather();
+    })();
+    weatherPending = request;
+    try { await request; } catch {
+        if (epoch === weatherEpoch) paintWeather();
+    } finally {
+        if (weatherPending === request) weatherPending = null;
+    }
+}
+
+function welcomeImage(root) {
+    const frame = el('div', null, 'daily-hero');
+    const h = portal.hero;
+    if (h?.image_url) image(frame, h.image_url, h.alt_text || h.title);
+    const photo = frame.querySelector('img');
+    if (photo) { photo.loading = 'eager'; photo.fetchPriority = 'high'; }
+    const overlay = el('div', null, 'hero-overlay');
+    overlay.append(el('small', 'YOUR SOUTH COAST ESCAPE'), el('h1', greeting(), 'hero-greeting'), el('p', portal.property.name + (portal.property.name === 'Driftsands 108' ? ' â€“ Uvongo Beach' : '')));
+    frame.append(overlay);
+    const pill = el('div', null, 'hero-weather');
+    pill.hidden = true;
+    frame.append(pill);
+    const attribution = el('a', 'WeatherAPI.com', 'hero-weather-credit');
+    attribution.href = 'https://www.weatherapi.com/';
+    attribution.target = '_blank';
+    attribution.rel = 'noopener noreferrer';
+    frame.append(attribution);
+    root.append(frame);
+    queueMicrotask(refreshWeather);
+    if (h?.image_url) bindMedia(frame, 'hero');
+}
+function galleryPanel() {
+    const s = portal.sections.find(s => s.tab === 'home' && s.section_key === 'gallery');
+    return styledButton(s?.title || 'Property Gallery', () => { galleryOpen = true; render(); window.scrollTo(0,0); });
+}
+let galleryViewer = null;
+function closeGalleryViewer() {
+    if (galleryViewer) galleryViewer.close();
+}
+function renderNavigation() {
+    nav.replaceChildren();
+    for (
+        const [t, icon, label] of [
+            ['home', 'âŒ‚', 'Home'],
+            ['stay', 'â–£', 'Stay'],
+            ['explore', 'â—‡', 'Explore'],
+            ['info', 'â“˜', 'Info']
+        ]
     ) {
+        const b = el('button');
 
-        extraImages(row, root);
+        b.append(
+            el('span', icon),
+            document.createTextNode(label)
+        );
+
+        b.setAttribute(
+            'aria-current',
+            tab === t ? 'page' : 'false'
+        );
+
+        b.onclick = () => go(t);
+
+        nav.append(b);
+    }
+}
+
+function renderGallery() {
+    closeGalleryViewer();
+    main.replaceChildren();
+    nav.hidden = !hasCheckedIn();
+    if (!nav.hidden) renderNavigation();
+    const heading = el('div', null, 'gallery-heading');
+    const back = el('button', 'â†', 'gallery-back');
+    back.type = 'button'; back.setAttribute('aria-label', 'Back to welcome');
+    back.onclick = () => { galleryOpen = false; render(); window.scrollTo(0,0); };
+    heading.append(back, el('h1', 'Gallery'));
+    main.append(heading);
+    const status = el('p', 'Loading photographsâ€¦', 'muted');
+    const photos = el('div', null, 'gallery-photos');
+    main.append(status, photos);
+    const generation = mediaGeneration;
+    const data = portal;
+    const valid = () => photos.isConnected && generation === mediaGeneration && portal && !isExpired(portal);
+    let pending = null;
+    function getMedia(force = false) {
+        if (!valid()) return Promise.reject(Error('Gallery unavailable'));
+        if (pending) return pending;
+        if (force) mediaCache.delete('section:gallery');
+        pending = resolveMedia(data, 'section', 'gallery').finally(() => { pending = null; });
+        return pending;
+    }
+    let items = [];
+    function openViewer(index, trigger) {
+        if (!valid() || galleryViewer) return;
+        const d = el('dialog', null, 'gallery-viewer');
+        d.setAttribute('aria-label', 'Property photograph viewer');
+        const top = el('div', null, 'gallery-viewer-top');
+        const counter = el('span'); counter.setAttribute('aria-live','polite');
+        const close = el('button', 'Ã—'); close.setAttribute('aria-label','Close photograph viewer');
+        top.append(counter, close);
+        const stage = el('div', null, 'gallery-stage');
+        const photo = el('img'); photo.referrerPolicy = 'no-referrer';
+        const prev = el('button', 'â€¹', 'gallery-prev'); prev.setAttribute('aria-label','Previous photograph');
+        const next = el('button', 'â€º', 'gallery-next'); next.setAttribute('aria-label','Next photograph');
+        stage.append(photo, prev, next);
+        const caption = el('p', '', 'gallery-viewer-caption');
+        d.append(top, stage, caption);
+        let serial = 0;
+        let start = null;
+        const oldOverflow = document.body.style.overflow;
+        const scroll = window.scrollY;
+        function cleanup() {
+            serial++; d.remove(); galleryViewer = null;
+            document.body.style.overflow = oldOverflow;
+            if (trigger.isConnected) { trigger.focus({preventScroll:true}); window.scrollTo(0,scroll); }
+        }
+        d.addEventListener('close', cleanup, {once:true});
+        async function show(i) {
+            if (!valid() || !d.open) return;
+            index = (i + items.length) % items.length;
+            const item = items[index], seq = ++serial;
+            counter.textContent = `${index+1} / ${items.length}`;
+            caption.textContent = item.caption || '';
+            photo.alt = item.caption || `Property photograph ${index+1}`;
+            photo.removeAttribute('src'); photo.onerror = null;
+            try {
+                const result = await getMedia();
+                if (!valid() || !d.open || seq !== serial) return;
+                const url = result.urls[item.storage_path];
+                if (!url) throw Error('Photograph unavailable');
+                photo.onerror = async () => {
+                    photo.onerror = null;
+                    try {
+                        const fresh = await getMedia(true);
+                        if (valid() && d.open && seq === serial && fresh.urls[item.storage_path]) photo.src = fresh.urls[item.storage_path];
+                    } catch {}
+                };
+                photo.src = url;
+                for (const offset of [-1,1]) {
+                    const adjacent = items[(index+offset+items.length)%items.length];
+                    if (adjacent !== item && result.urls[adjacent.storage_path]) {
+                        const preload = new Image(); preload.referrerPolicy='no-referrer'; preload.src=result.urls[adjacent.storage_path];
+                    }
+                }
+            } catch { if (d.open && seq === serial) caption.textContent = 'Photograph unavailable. Try another photograph.'; }
+        }
+        close.onclick = () => d.close();
+        prev.onclick = () => show(index-1); next.onclick = () => show(index+1);
+        prev.hidden = next.hidden = items.length < 2;
+        d.addEventListener('keydown', e => {
+            if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); show(index+(e.key==='ArrowLeft'?-1:1)); }
+        });
+        stage.addEventListener('touchstart', e => { start = e.touches.length===1 ? [e.touches[0].clientX,e.touches[0].clientY] : null; }, {passive:true});
+        stage.addEventListener('touchend', e => {
+            if (!start) return;
+            const t=e.changedTouches[0], dx=t.clientX-start[0], dy=t.clientY-start[1]; start=null;
+            if (Math.abs(dx)>45 && Math.abs(dx)>Math.abs(dy)*1.3) show(index+(dx<0?1:-1));
+        }, {passive:true});
+        stage.addEventListener('touchcancel', () => {start=null;});
+        document.body.append(d); galleryViewer=d; document.body.style.overflow='hidden';
+        d.showModal(); close.focus(); show(index);
+    }
+    async function fetchPhotos() {
+        status.textContent='Loading photographsâ€¦'; photos.replaceChildren();
+        try {
+            const result=await getMedia();
+            if (!valid()) return;
+            items=(result.extra||[]).filter(r=>result.urls[r.storage_path]);
+            status.textContent=items.length ? `${items.length} photographs Â· Tap to enlarge` : 'No photographs are available yet.';
+            items.forEach((r,i)=>{
+                const b=el('button',null,'gallery-thumb'); b.type='button';
+                b.setAttribute('aria-label',`Open photograph ${i+1}${r.caption ? ': '+r.caption : ''}`);
+                const img=el('img'); img.alt=r.caption||`Property photograph ${i+1}`; img.loading='lazy'; img.decoding='async'; img.referrerPolicy='no-referrer';
+                img.addEventListener('error',async()=>{
+                    try { const fresh=await getMedia(true); if(valid() && img.isConnected && fresh.urls[r.storage_path]) img.src=fresh.urls[r.storage_path]; } catch {}
+                },{once:true});
+                img.src=result.urls[r.storage_path]; b.append(img); b.onclick=()=>openViewer(i,b);
+                const card=el('figure',null,'gallery-card');
+                card.append(b);
+                if(r.caption) card.append(el('figcaption',r.caption));
+                photos.append(card);
+            });
+        } catch { if(valid()) { status.textContent='Photographs could not be loaded.'; photos.append(styledButton('Retry photographs',fetchPhotos,true)); } }
+    }
+    fetchPhotos();
+}
+
+function check(r) {
+    if (r.error) throw r.error;
+    return r.data;
+}
+
+function date(s) {
+    if (!s) return 'Not specified';
+
+    return new Intl.DateTimeFormat('en-ZA', {
+        day: 'numeric',
+        month: 'long',
+        year: 'numeric',
+        timeZone: 'UTC'
+    }).format(new Date(s + 'T00:00:00Z'));
+}
+
+function phone(s) {
+    return String(s || '').replace(/[^+\d]/g, '');
+}
+
+function isExpired(data) {
+    if (owner || !data?.expires_at) return false;
+
+    const expiry = Date.parse(data.expires_at);
+
+    return Number.isFinite(expiry) &&
+        Date.now() >= expiry;
+}
+
+function hasCheckedIn() {
+    return owner || [
+        'confirmed',
+        'issue_reported'
+    ].includes(portal?.guest?.check_in_status);
+}
+
+function styledButton(label, callback, secondary = false) {
+    const b = el('button', label);
+
+    b.type = 'button';
+    b.style.display = 'block';
+    b.style.width = '100%';
+    b.style.padding = '14px 16px';
+    b.style.margin = '8px 0';
+    b.style.borderRadius = '10px';
+    b.style.fontWeight = '600';
+    b.style.cursor = 'pointer';
+    b.style.whiteSpace = 'normal';
+
+    b.style.background = secondary
+        ? '#F4EFE6'
+        : '#0F2B26';
+
+    b.style.color = secondary
+        ? '#0F2B26'
+        : '#D4AF37';
+
+    b.style.border = secondary
+        ? '1px solid #0F2B26'
+        : '1px solid #D4AF37';
+
+    b.onclick = callback;
+
+    return b;
+}
+
+function contact(root) {
+    const h = portal.host || {};
+    const p = phone(h.phone);
+
+    root.append(el('p', h.name || 'RSAinn'));
+
+    if (/^\+?[0-9]{7,15}$/.test(p)) {
+        addLink(root, 'Call host', 'tel:' + p);
+
+        if (p.startsWith('+')) {
+            addLink(
+                root,
+                'WhatsApp host',
+                'https://wa.me/' + p.slice(1)
+            );
+        }
+    }
+
+    if (h.email) {
+        addLink(root, 'Email host', 'mailto:' + h.email);
+    }
+
+    if (!p && !h.email) {
+        addLink(
+            root,
+            'Contact RSAinn',
+            'https://wa.me/27678908034'
+        );
     }
 }
 
 /* =========================================
-   COLLECTION EDITOR
+   STANDARD PORTAL SECTIONS
    ========================================= */
 
-function collection(table, rows, root) {
+function section(s) {
+    const d = el('details');
 
-    root.replaceChildren();
+    d.id = 'section-' + s.section_key;
 
-    for (const row of rows) {
+    d.append(el('summary', s.title));
 
-        const d = el('details');
+    if (s.subtitle) {
+        d.append(el('p', s.subtitle));
+    }
 
+    if (s.image_url) {
+        image(d, s.image_url, s.title);
+    }
+
+    if (s.content) {
+        d.append(el('p', s.content));
+    }
+
+    const photoAnchor = el('div');
+    d.append(photoAnchor);
+    bindMedia(d, 'section', s.section_key, photoAnchor);
+
+    if (s.action_url) {
+        addLink(
+            d,
+            s.action_label || 'Open link',
+            s.action_url
+        );
+    }
+
+    const p = portal.property;
+    const g = portal.guest;
+
+    if (s.section_key === 'wifi') {
         d.append(
             el(
-                'summary',
-                (
-                    row.name ||
-                    row.title ||
-                    row.image_url
-                ) +
-                (row.visible ? '' : ' (hidden)')
+                'p',
+                p.wifi_name
+                    ? 'Network: ' + p.wifi_name
+                    : 'Wi-Fi details not yet configured.'
             )
         );
 
-        editor(table, row, d);
-
-        root.append(d);
-    }
-
-    const d = el('details');
-
-    d.append(
-        el('summary', 'Add new entry')
-    );
-
-    editor(table, {}, d);
-
-    root.append(d);
-}
-
-/* =========================================
-   ORGANISED PORTAL PAGE SELECTOR
-   ========================================= */
-
-function organisePages(previousPage) {
-
-    const page = $('page');
-
-    page.replaceChildren();
-
-    /* Fixed guest portal navigation order */
-
-    const tabOrder = [
-        'home',
-        'stay',
-        'explore',
-        'info'
-    ];
-
-    const tabLabels = {
-        home: 'HOME',
-        stay: 'STAY',
-        explore: 'EXPLORE',
-        info: 'INFO'
-    };
-
-    /* Preserve any additional categories */
-
-    const extraTabs = [
-        ...new Set(
-            sections.map(s => s.tab)
-        )
-    ].filter(
-        tab => !tabOrder.includes(tab)
-    );
-
-    for (
-        const tab of [
-            ...tabOrder,
-            ...extraTabs
-        ]
-    ) {
-
-        /* Sort pages within each category */
-
-        const rows = sections
-            .filter(s => s.tab === tab)
-            .sort((a, b) => {
-
-                const order =
-                    Number(a.sort_order ?? 0) -
-                    Number(b.sort_order ?? 0);
-
-                return order ||
-                    String(a.title).localeCompare(
-                        String(b.title)
-                    );
-            });
-
-        if (!rows.length) continue;
-
-        /* Create category heading */
-
-        const group = el('optgroup');
-
-        group.label =
-            tabLabels[tab] ||
-            String(tab).toUpperCase();
-
-        /* Add pages to category */
-
-        for (const row of rows) {
-
-            const option = el(
-                'option',
-                row.title +
-                (row.visible ? '' : ' (hidden)')
+        if (p.wifi_password) {
+            d.append(
+                el('p', 'Password: ' + p.wifi_password)
             );
 
-            option.value = row.id;
+            const b = el('button', 'Copy password');
 
-            group.append(option);
+            b.onclick = async () => {
+                try {
+                    await navigator.clipboard.writeText(
+                        p.wifi_password
+                    );
+
+                    b.textContent = 'Copied';
+                } catch {
+                    b.textContent = 'Copy manually';
+                }
+            };
+
+            d.append(b);
         }
-
-        page.append(group);
     }
 
-    /* Retain selected page after saving */
+    if (s.section_key === 'contact') {
+        contact(d);
+    }
+
+    if (s.section_key === 'directions') {
+        d.append(el('p', p.address));
+
+        if (
+            p.directions_url &&
+            p.directions_url !== s.action_url
+        ) {
+            addLink(
+                d,
+                'Open directions',
+                p.directions_url
+            );
+        }
+    }
 
     if (
-        sections.some(
-            s => String(s.id) === previousPage
-        )
+        s.section_key === 'check-in' ||
+        s.section_key === 'check-out'
     ) {
+        const time =
+            s.section_key === 'check-in'
+                ? g.check_in_time
+                : g.check_out_time;
 
-        page.value = previousPage;
+        d.append(el('p', (time || '').slice(0, 5)));
     }
-}
 
-/* =========================================
-   DISPLAY SELECTED PORTAL PAGE
-   ========================================= */
+    if (tab === 'explore') {
+        const cats = {
+            beaches: ['beach', 'beaches'],
+            restaurants: ['restaurant', 'restaurants'],
+            activities: ['activity', 'activities'],
+            attractions: ['attraction', 'attractions'],
+            shopping: ['shopping', 'shop']
+        };
 
-function showSection() {
-
-    const root = $('sections');
-
-    root.replaceChildren();
-
-    const row = sections.find(
-        s =>
-            String(s.id) ===
-            $('page').value
-    );
-
-    if (row) {
-
-        editor(
-            'portal_sections',
-            row,
-            root
-        );
-    }
-}
-
-/* =========================================
-   LOAD PROPERTY CONTENT
-   ========================================= */
-
-async function load() {
-
-    const g = ++generation;
-
-    const pid = $('property').value;
-
-    const old = $('page').value;
-
-    const [p, s, a, i] = await Promise.all([
-
-        db
-            .from('properties')
-            .select('*')
-            .eq('id', pid)
-            .single(),
-
-        ...[
-            'portal_sections',
-            'local_attractions',
-            'property_gallery'
-        ].map(t =>
-            db
-                .from(t)
-                .select('*')
-                .eq('property_id', pid)
-                .order('sort_order')
-        )
-    ]);
-
-    if (g !== generation) return;
-
-    const property = check(p);
-
-    sections = check(s);
-    attractions = check(a);
-    gallery = check(i);
-
-    /* Property settings */
-
-    $('settings').replaceChildren();
-
-    editor(
-        'properties',
-        property,
-        $('settings')
-    );
-
-    /* Organised page dropdown */
-
-    organisePages(old);
-
-    showSection();
-
-    /* Local recommendations */
-
-    collection(
-        'local_attractions',
-        attractions,
-        $('attractions')
-    );
-
-    /* Property gallery */
-
-    collection(
-        'property_gallery',
-        gallery,
-        $('gallery')
-    );
-}
-
-/* =========================================
-   ADDITIONAL PAGE PHOTOGRAPHS
-   ========================================= */
-
-async function extraImages(row, root) {
-
-    const panel = el('section');
-
-    panel.append(
-        el(
-            'h3',
-            'Additional page photographs'
-        )
-    );
-
-    const picker = el('input');
-
-    picker.type = 'file';
-    picker.multiple = true;
-
-    picker.accept =
-        'image/jpeg,image/png,image/webp';
-
-    const b = el(
-        'button',
-        'Upload selected photographs'
-    );
-
-    b.type = 'button';
-
-    const msg = el('p');
-
-    panel.append(
-        picker,
-        b,
-        msg
-    );
-
-    root.append(panel);
-
-    const pid = row.property_id;
-
-    /* Load existing additional photographs */
-
-    async function refresh() {
-
-        for (
-            const n of [
-                ...panel.querySelectorAll(
-                    '.media-entry'
+        for (const a of portal.attractions || []) {
+            if (
+                !(cats[s.section_key] || []).includes(
+                    String(a.category).toLowerCase()
                 )
-            ]
-        ) {
+            ) continue;
 
-            n.remove();
-        }
+            const c = el('article');
 
-        const rows = check(
-            await db
-                .from('section_images')
-                .select('*')
-                .eq('section_id', row.id)
-                .order('sort_order')
-        );
+            c.append(el('h3', a.name));
 
-        for (const r of rows) {
+            if (a.image_url) {
+                image(c, a.image_url, a.name);
+            }
 
-            const d = el('div');
-
-            d.className = 'media-entry';
-
-            const signed = check(
-                await db.storage
-                    .from('portal-media')
-                    .createSignedUrl(
-                        r.storage_path,
-                        300
-                    )
+            c.append(
+                el(
+                    'p',
+                    [
+                        a.description,
+                        a.address,
+                        a.distance
+                    ].filter(Boolean).join('\n')
+                )
             );
 
-            /* Photograph preview */
+            addLink(c, 'Website', a.website_url);
+            addLink(c, 'Directions', a.directions_url);
 
-            const img = el('img');
-
-            img.src = signed.signedUrl;
-
-            img.style.maxWidth = '180px';
-
-            /* Photograph caption */
-
-            const cap = el('input');
-
-            cap.value = r.caption || '';
-
-            cap.placeholder = 'Caption';
-
-            /* Photograph display order */
-
-            const order = el('input');
-
-            order.type = 'number';
-
-            order.value = r.sort_order;
-
-            /* Save caption and display order */
-
-            const save = el(
-                'button',
-                'Save caption / order'
-            );
-
-            save.type = 'button';
-
-            save.onclick = async () => {
-
-                try {
-
-                    check(
-                        await db
-                            .from('section_images')
-                            .update({
-                                caption: cap.value,
-                                sort_order:
-                                    Number(order.value)
-                            })
-                            .eq('id', r.id)
-                    );
-
-                    msg.textContent = 'Saved';
-
-                    await refresh();
-
-                } catch (e) {
-
-                    msg.textContent = e.message;
-                }
-            };
-
-            /* Remove photograph from page */
-
-            const del = el(
-                'button',
-                'Remove from page'
-            );
-
-            del.type = 'button';
-
-            del.onclick = async () => {
-
-                try {
-
-                    check(
-                        await db
-                            .from('section_images')
-                            .delete()
-                            .eq('id', r.id)
-                    );
-
-                    await refresh();
-
-                } catch (e) {
-
-                    msg.textContent = e.message;
-                }
-            };
-
-            d.append(
-                img,
-                cap,
-                order,
-                save,
-                del
-            );
-
-            panel.append(d);
+            d.append(c);
         }
     }
 
-    /* Upload additional photographs */
+    if (d.children.length === 1) {
+        d.append(
+            el(
+                'p',
+                'Information will be added soon.',
+                'muted'
+            )
+        );
+    }
 
-    b.onclick = async () => {
+    return d;
+}
 
-        b.disabled = true;
+/* =========================================
+   BOOKING DATES
+   ========================================= */
 
-        try {
+function bookingDates(g) {
+    const dates = el('div', null, 'dates');
 
-            let order =
-                Date.now() % 1000000000;
+    for (
+        const [label, d, t] of [
+            [
+                'Check-in',
+                g.check_in_date,
+                g.check_in_time
+            ],
+            [
+                'Check-out',
+                g.check_out_date,
+                g.check_out_time
+            ]
+        ]
+    ) {
+        const box = el('div');
 
-            for (const file of picker.files) {
+        box.append(
+            el('small', label),
+            el('strong', date(d)),
+            el('small', (t || '').slice(0, 5))
+        );
 
-                const ext = {
-                    'image/jpeg': 'jpg',
-                    'image/png': 'png',
-                    'image/webp': 'webp'
-                }[file.type];
+        dates.append(box);
+    }
 
-                if (
-                    !ext ||
-                    file.size > 10485760
-                ) {
-                    throw Error(
-                        'Choose JPG, PNG or WebP up to 10 MB.'
-                    );
-                }
+    return dates;
+}
 
-                const path =
-                    pid + '/' +
-                    crypto.randomUUID() +
-                    '.' + ext;
+/* =========================================
+   PRE-CHECK-IN ARRIVAL EXPERIENCE
+   ========================================= */
 
-                check(
-                    await db.storage
-                        .from('portal-media')
-                        .upload(
-                            path,
-                            file,
-                            {
-                                contentType:
-                                    file.type
+function startArrival() {
+    if (!portal) return;
+
+    if (isExpired(portal)) {
+        showExpiredPortal();
+        return;
+    }
+
+    arrivalStarted = true;
+    tab = 'stay';
+
+    render();
+
+    window.scrollTo(0, 0);
+
+    const first = document.getElementById(
+        'section-key-collection'
+    );
+
+    if (first) first.open = true;
+}
+
+function renderArrival() {
+    if (!portal) return;
+
+    main.replaceChildren();
+    nav.replaceChildren();
+    nav.hidden = true;
+
+    const g = portal.guest;
+    const p = portal.property;
+
+    if (!arrivalStarted) {
+
+
+        const hero = el('article', null, 'panel');
+
+        welcomeImage(main);
+
+        hero.append(
+            el('h2', 'Your coastal getaway awaits'),
+
+            el(
+                'p',
+                g.personalised_message ||
+                'Welcome to RSAinn. We look forward to welcoming you to the beautiful South Coast.'
+            ),
+
+            bookingDates(g),
+
+            el(
+                'p',
+                'Follow your arrival journey for key collection, directions and parking instructions.'
+            ),
+
+            styledButton(
+                'Start your journey â†’',
+                startArrival
+            )
+        );
+
+        main.append(hero);
+        if (portal.sections.some(s => s.tab === 'home' && s.section_key === 'gallery')) main.append(galleryPanel());
+
+    } else {
+        main.append(
+            el('h1', 'Your arrival journey'),
+
+            el(
+                'p',
+                'Follow the instructions below to collect your keys and arrive safely at your accommodation.'
+            )
+        );
+
+        const arrivalSections = arrivalKeys
+            .map(key =>
+                portal.sections.find(
+                    s =>
+                        s.tab === 'stay' &&
+                        s.section_key === key
+                )
+            )
+            .filter(Boolean);
+
+        for (const s of arrivalSections) {
+            const d = section(s);
+
+            const nextIndex =
+                arrivalSections.indexOf(s) + 1;
+
+            const next =
+                arrivalSections[nextIndex];
+
+            if (next) {
+                d.append(
+                    styledButton(
+                        'Continue â†’',
+                        () => {
+                            d.open = false;
+
+                            const target =
+                                document.getElementById(
+                                    'section-' +
+                                    next.section_key
+                                );
+
+                            if (target) {
+                                target.open = true;
+
+                                target.scrollIntoView({
+                                    behavior: 'smooth',
+                                    block: 'start'
+                                });
                             }
-                        )
-                );
-
-                check(
-                    await db
-                        .from('section_images')
-                        .insert({
-                            section_id: row.id,
-                            storage_path: path,
-                            sort_order: order++
-                        })
+                        }
+                    )
                 );
             }
 
-            picker.value = '';
+            main.append(d);
+        }
 
-            msg.textContent = 'Uploaded';
+        const confirmation = el(
+            'article',
+            null,
+            'panel'
+        );
 
-            await refresh();
+        confirmation.append(
+            el('h2', 'Ready to settle in?'),
 
-        } catch (e) {
+            el(
+                'p',
+                'Once you have arrived at your accommodation, please confirm your check-in to unlock your full guest portal.'
+            ),
 
-            msg.textContent = e.message;
+            styledButton(
+                'Confirm your check-in',
+                showCheckInConfirmation
+            )
+        );
 
-        } finally {
+        main.append(confirmation);
 
+        main.append(
+            styledButton(
+                'Back to welcome',
+                () => {
+                    arrivalStarted = false;
+                    tab = 'home';
+                    render();
+                    window.scrollTo(0, 0);
+                },
+                true
+            )
+        );
+    }
+
+    /* Host and emergency assistance remain available. */
+
+    const assistance = el('article', null, 'panel');
+
+    assistance.append(
+        el('h2', 'Need assistance?')
+    );
+
+    contact(assistance);
+
+    main.append(assistance);
+
+    for (
+        const s of portal.sections.filter(
+            s =>
+                [
+                    'emergency',
+                    'emergency-info',
+                    'emergency-information'
+                ].includes(s.section_key)
+        )
+    ) {
+        main.append(section(s));
+    }
+
+    const promo = el('article', null, 'promo');
+
+    addLink(
+        promo,
+        'Visit rsainn.co.za',
+        'https://rsainn.co.za'
+    );
+
+    main.append(promo);
+}
+
+/* =========================================
+   CHECK-IN CONFIRMATION POP-UP
+   ========================================= */
+
+function closeConfirmation() {
+    if (confirmationDialog) {
+        confirmationDialog.remove();
+        confirmationDialog = null;
+    }
+}
+
+function showCheckInConfirmation() {
+    if (!portal || hasCheckedIn()) return;
+
+    if (isExpired(portal)) {
+        showExpiredPortal();
+        return;
+    }
+
+    if (confirmationDialog) return;
+
+    const dialog = el('dialog');
+
+    confirmationDialog = dialog;
+
+    dialog.setAttribute(
+        'aria-label',
+        'Confirm your check-in'
+    );
+
+    Object.assign(dialog.style, {
+        width: 'calc(100% - 32px)',
+        maxWidth: '440px',
+        maxHeight: '85vh',
+        overflowY: 'auto',
+        padding: '24px',
+        borderRadius: '18px',
+        border: '1px solid #D4AF37',
+        background: '#F4EFE6',
+        color: '#0F2B26',
+        boxSizing: 'border-box',
+        textAlign: 'center',
+        boxShadow: '0 10px 50px rgba(0,0,0,.35)'
+    });
+
+    const brand = el('h2', 'RSAinn');
+
+    brand.style.color = '#D4AF37';
+    brand.style.fontSize = '30px';
+
+    const heading = el(
+        'h2',
+        'Have you settled in?'
+    );
+
+    const description = el(
+        'p',
+        'Please confirm that you have arrived safely and that everything is in order at your accommodation.'
+    );
+
+    const actions = el('div');
+
+    const feedback = el('p');
+
+    feedback.setAttribute('role', 'status');
+    feedback.style.color = '#8C1D18';
+
+    const successButton = styledButton(
+        'âœ“ Checked in â€“ Everything is in order',
+        () => submitCheckIn(
+            'confirmed',
+            null,
+            dialog,
+            feedback
+        )
+    );
+
+    const issueButton = styledButton(
+        'Report an issue',
+        () => showIssueForm(
+            dialog,
+            actions,
+            feedback
+        ),
+        true
+    );
+
+    const cancelButton = styledButton(
+        'Not yet â€“ Continue arrival',
+        () => {
+            if (!confirming) closeConfirmation();
+        },
+        true
+    );
+
+    actions.append(
+        successButton,
+        issueButton,
+        cancelButton
+    );
+
+    dialog.append(
+        brand,
+        heading,
+        description,
+        actions,
+        feedback
+    );
+
+    dialog.addEventListener('cancel', event => {
+        event.preventDefault();
+
+        if (!confirming) {
+            closeConfirmation();
+        }
+    });
+
+    document.body.append(dialog);
+
+    dialog.showModal();
+}
+
+/* =========================================
+   REPORT AN ARRIVAL ISSUE
+   ========================================= */
+
+function showIssueForm(dialog, actions, feedback) {
+    if (confirming) return;
+
+    actions.replaceChildren();
+
+    feedback.textContent = '';
+
+    const heading = el(
+        'h3',
+        'How can we assist?'
+    );
+
+    const description = el(
+        'p',
+        'Please tell us if anything is missing, damaged or not working correctly.'
+    );
+
+    const issue = el('textarea');
+
+    issue.placeholder =
+        'Describe the issue here (optional)';
+
+    issue.setAttribute(
+        'aria-label',
+        'Describe your arrival issue'
+    );
+
+    issue.maxLength = 2000;
+    issue.rows = 5;
+
+    Object.assign(issue.style, {
+        width: '100%',
+        padding: '12px',
+        border: '1px solid #0F2B26',
+        borderRadius: '10px',
+        boxSizing: 'border-box',
+        fontSize: '16px',
+        background: '#ffffff',
+        color: '#0F2B26'
+    });
+
+    actions.append(
+        heading,
+        description,
+        issue,
+
+        styledButton(
+            'Save issue and continue',
+            () => submitCheckIn(
+                'issue_reported',
+                issue.value,
+                dialog,
+                feedback
+            )
+        ),
+
+        styledButton(
+            'Back',
+            () => {
+                closeConfirmation();
+                showCheckInConfirmation();
+            },
+            true
+        )
+    );
+
+    issue.focus();
+}
+
+/* =========================================
+   SAVE CHECK-IN CONFIRMATION TO SUPABASE
+   ========================================= */
+
+async function submitCheckIn(
+    status,
+    issue,
+    dialog,
+    feedback
+) {
+    if (
+        confirming ||
+        owner ||
+        !portal ||
+        hasCheckedIn()
+    ) return;
+
+    if (isExpired(portal)) {
+        showExpiredPortal();
+        return;
+    }
+
+    if (busy) {
+        feedback.textContent =
+            'The portal is updating. Please try again in a moment.';
+
+        return;
+    }
+
+    confirming = true;
+
+    const buttons = [
+        ...dialog.querySelectorAll('button')
+    ];
+
+    for (const b of buttons) {
+        b.disabled = true;
+    }
+
+    feedback.textContent =
+        'Saving your check-in confirmation...';
+
+    try {
+        const result = check(
+            await db.rpc(
+                'confirm_guest_check_in',
+                {
+                    p_token: token,
+                    p_status: status,
+                    p_issue: issue || null
+                }
+            )
+        );
+
+        if (!result?.success) {
+            const message =
+                result?.message ||
+                'Unable to confirm your check-in.';
+
+            if (
+                message ===
+                    'Your guest portal has expired.' ||
+                message ===
+                    'This guest link is unavailable.'
+            ) {
+                closeConfirmation();
+                fail(message);
+                return;
+            }
+
+            throw Error(message);
+        }
+
+        if (
+            !portal ||
+            isExpired(portal)
+        ) {
+            closeConfirmation();
+            await load();
+            return;
+        }
+
+        if (
+            ![
+                'confirmed',
+                'issue_reported'
+            ].includes(result.check_in_status)
+        ) {
+            throw Error(
+                'Unable to verify your check-in status.'
+            );
+        }
+
+        portal.guest.check_in_status =
+            result.check_in_status;
+
+        portal.guest.check_in_confirmed_at =
+            result.check_in_confirmed_at;
+
+        rawSnapshot = JSON.stringify(portal);
+        arrivalStarted = false;
+        tab = 'home';
+
+        closeConfirmation();
+
+        render();
+
+        window.scrollTo(0, 0);
+
+        showCheckInSuccess(
+            result.check_in_status,
+            result.already_confirmed ? null : issue
+        );
+
+    } catch (error) {
+        console.warn(
+            'Check-in confirmation failed:',
+            error
+        );
+
+        if (feedback.isConnected) {
+            feedback.textContent =
+                'Your confirmation could not be saved. Please try again or contact your host.';
+        }
+
+    } finally {
+        confirming = false;
+
+        for (const b of buttons) {
             b.disabled = false;
         }
-    };
-
-    try {
-
-        await refresh();
-
-    } catch (e) {
-
-        msg.textContent = e.message;
     }
 }
 
 /* =========================================
-   STAFF AUTHENTICATION
+   CHECK-IN SUCCESS MESSAGE
    ========================================= */
 
-async function init() {
+function showCheckInSuccess(status, issue) {
+    if (!portal || isExpired(portal)) return;
 
-    try {
+    closeConfirmation();
 
-        const u = check(
-            await db.auth.getUser()
-        ).user;
+    const dialog = el('dialog');
 
-        if (!u) {
+    confirmationDialog = dialog;
 
-            throw Error(
-                'Sign in through the staff dashboard first.'
-            );
-        }
+    dialog.setAttribute(
+        'aria-label',
+        'Check-in complete'
+    );
 
-        const p = check(
-            await db
-                .from('staff_profiles')
-                .select('active,role')
-                .eq('user_id', u.id)
-                .maybeSingle()
-        );
-
-        if (!p?.active) {
-
-            throw Error(
-                'Staff access required.'
-            );
-        }
-
-        role = p.role;
-
-        props = check(
-            await db
-                .from('properties')
-                .select('id,name')
-                .order('name')
-        );
-
-        $('property').replaceChildren();
-
-        for (const p of props) {
-
-            const o = el(
-                'option',
-                p.name
-            );
-
-            o.value = p.id;
-
-            $('property').append(o);
-        }
-
-        if (!props.length) {
-
-            throw Error(
-                'No properties available.'
-            );
-        }
-
-        await load();
-
-        $('workspace').hidden = false;
-
-        $('status').textContent =
-            'Staff access verified.';
-
-    } catch (e) {
-
-        $('status').textContent =
-            e.message;
-    }
-}
-
-/* =========================================
-   CMS EVENT HANDLERS
-   ========================================= */
-
-$('property').onchange = () => {
-
-    load().catch(e => {
-
-        $('status').textContent =
-            e.message;
+    Object.assign(dialog.style, {
+        width: 'calc(100% - 32px)',
+        maxWidth: '440px',
+        maxHeight: '85vh',
+        overflowY: 'auto',
+        padding: '24px',
+        borderRadius: '18px',
+        border: '1px solid #D4AF37',
+        background: '#F4EFE6',
+        color: '#0F2B26',
+        boxSizing: 'border-box',
+        textAlign: 'center'
     });
-};
 
-$('page').onchange = showSection;
+    const brand = el('h2', 'RSAinn');
 
-/* Initialise content management */
+    brand.style.color = '#D4AF37';
 
-init();
+    dialog.append(brand);
+
+    if (status === 'issue_reported') {
+        dialog.append(
+            el('h2', 'Your issue has been recorded'),
+
+            el(
+                'p',
+                'Your full guest portal is now available. Please contact your host on WhatsApp if you require assistance.'
+            )
+        );
+
+        let number = phone(
+            portal.host?.phone
+        );
+
+        if (
+            /^0[0-9]{9}$/.test(number)
+        ) {
+            number = '+27' + number.slice(1);
+        }
+
+        if (
+            !/^\+[0-9]{7,15}$/.test(number)
+        ) {
+            number = '+27678908034';
+        }
+
+        const message = [
+            'Hi, I have checked in at ' +
+                portal.property.name + '.',
+
+            'Guest: ' +
+                portal.guest.first_name,
+
+            issue
+                ? 'Issue: ' + issue
+                : 'I require assistance with my accommodation.'
+        ].join('\n\n');
+
+        addLink(
+            dialog,
+            'Contact host on WhatsApp',
+            'https://wa.me/' +
+                number.slice(1) +
+                '?text=' +
+                encodeURIComponent(message)
+        );
+
+    } else {
+        const tick = el('p', 'âœ“');
+
+        tick.style.fontSize = '48px';
+        tick.style.color = '#1E433B';
+
+        dialog.append(
+            tick,
+
+            el('h2', "You're checked in!"),
+
+            el(
+                'p',
+                'Make yourself at home and enjoy your stay on the beautiful South Coast.'
+            ),
+
+            el(
+                'p',
+                'Your full guest portal is now available for the duration of your stay.'
+            )
+        );
+    }
+
+    dialog.append(
+        styledButton(
+            'Explore your guest portal â†’',
+            () => {
+                closeConfirmation();
+
+                if (portal && !isExpired(portal)) {
+                    tab = 'home';
+                    render();
+                    window.scrollTo(0, 0);
+                }
+            }
+        )
+    );
+
+    dialog.addEventListener('cancel', event => {
+        event.preventDefault();
+        closeConfirmation();
+    });
+
+    document.body.append(dialog);
+
+    dialog.showModal();
+}
+
+/* =========================================
+   PORTAL NAVIGATION
+   ========================================= */
+
+function go(t, key) {
+    if (!portal) return;
+
+    if (isExpired(portal)) {
+        showExpiredPortal();
+        return;
+    }
+
+    if (!hasCheckedIn()) {
+        startArrival();
+        return;
+    }
+
+    closeGalleryViewer();
+    galleryOpen = false;
+    tab = t;
+
+    render();
+
+    window.scrollTo(0, 0);
+
+    if (key) {
+        const d = document.getElementById(
+            'section-' + key
+        );
+
+        if (d) {
+            d.open = true;
+            d.scrollIntoView();
+        }
+    }
+}
+
+/* =========================================
+   FULL GUEST PORTAL
+   ========================================= */
+
+function render() {
+    if (!portal) return;
+
+    if (isExpired(portal)) {
+        showExpiredPortal();
+        return;
+    }
+
+    document.title = 'Guest Portal | RSAinn';
+    if (galleryOpen) { renderGallery(); return; }
+
+    if (!hasCheckedIn()) {
+        renderArrival();
+        return;
+    }
+
+    main.replaceChildren();
+    nav.replaceChildren();
+
+    nav.hidden = false;
+
+    const p = portal.property;
+    const g = portal.guest;
+
+    if (owner) {
+        const staff = el('article', null, 'panel');
+
+        staff.append(
+            el('strong', 'Staff preview â€” sample guest')
+        );
+
+        addLink(
+            staff,
+            'Staff administration',
+            new URL('admin.html', location.href).href
+        );
+
+        main.append(staff);
+    }
+
+    if (tab === 'home') {
+
+
+        if (!owner) {
+            const status = el(
+                'p',
+                'âœ“ Checked in â€“ Enjoy your stay'
+            );
+
+            status.style.color = '#1E433B';
+            status.style.fontWeight = '600';
+
+            main.append(status);
+        }
+
+        const hero = el('article');
+
+        welcomeImage(main);
+
+        hero.append(
+            el('h2', 'Your coastal getaway awaits'),
+
+            el(
+                'p',
+                g.personalised_message ||
+                'Welcome to RSAinn. Enjoy your stay on the South Coast.'
+            ),
+
+            bookingDates(g)
+        );
+
+        main.append(hero);
+
+        const grid = el('div', null, 'grid');
+
+        for (
+            const [label, t, k] of [
+                ['Check-in guide', 'stay', 'check-in'],
+                ['Directions', 'stay', 'directions'],
+                ['Wi-Fi', 'info', 'wifi'],
+                ['Contact host', 'info', 'contact'],
+                ['Explore', 'explore'],
+                ['Check-out', 'stay', 'check-out']
+            ]
+        ) {
+            const b = el('button', label);
+
+            b.onclick = () => go(t, k);
+
+            grid.append(b);
+        }
+
+        main.append(grid);
+
+        if (portal.sections.some(s => s.tab === 'home' && s.section_key === 'gallery')) main.append(galleryPanel());
+
+        for (
+            const s of portal.sections.filter(
+                s =>
+                    s.tab === 'home' &&
+                    !['welcome', 'gallery']
+                        .includes(s.section_key)
+            )
+        ) {
+            main.append(section(s));
+        }
+
+    } else {
+        main.append(
+            el('h1', {
+                stay: 'Your stay',
+                explore: 'Explore the South Coast',
+                info: 'Useful information'
+            }[tab])
+        );
+
+        for (
+            const s of portal.sections.filter(
+                s => s.tab === tab
+            )
+        ) {
+            main.append(section(s));
+        }
+    }
+
+    const promo = el('article', null, 'promo');
+
+    promo.append(
+        el('h2', 'Discover more with RSAinn'),
+        el('p', 'Plan your next South Coast escape.')
+    );
+
+    addLink(
+        promo,
+        'Visit rsainn.co.za',
+        'https://rsainn.co.za'
+    );
+
+    main.append(promo);
+
+    renderNavigation();
+}
+
+/* =========================================
+   PERMANENT STAFF PREVIEW
+   ========================================= */
+
+async function preview() {
+    const user = check(
+        await db.auth.getUser()
+    ).user;
+
+    if (!user) {
+        throw Error(
+            'Sign in to the staff portal first.'
+        );
+    }
+
+    const staff = check(
+        await db
+            .from('staff_profiles')
+            .select('active')
+            .eq('user_id', user.id)
+            .maybeSingle()
+    );
+
+    if (!staff?.active) {
+        throw Error('Staff access required.');
+    }
+
+    const p = check(
+        await db
+            .from('properties')
+            .select('*')
+            .eq('slug', RSAINN_CONFIG.defaultProperty)
+            .single()
+    );
+
+    const [sections, gallery, attractions] =
+        await Promise.all(
+            [
+                'portal_sections',
+                'property_gallery',
+                'local_attractions'
+            ].map(
+                t => db
+                    .from(t)
+                    .select('*')
+                    .eq('property_id', p.id)
+                    .eq('visible', true)
+                    .order('sort_order')
+                    .then(check)
+            )
+        );
+
+    const hero = check(await db.rpc('get_daily_property_hero', {p_property_id:p.id}));
+    return {
+        success: true,
+        hero,
+        property: p,
+
+        guest: {
+            first_name: 'Sample guest',
+            check_in_time: p.check_in_time,
+            check_out_time: p.check_out_time,
+            check_in_status: 'confirmed',
+            personalised_message:
+                'This is your permanent staff preview.'
+        },
+
+        host: {
+            name: p.host_name,
+            phone: p.host_phone,
+            email: p.host_email
+        },
+
+        sections,
+        gallery,
+        attractions
+    };
+}
+
+/* =========================================
+   EXPIRED GUEST PORTAL LANDING PAGE
+   ========================================= */
+
+function showExpiredPortal() {
+    closeGalleryViewer();
+    closeConfirmation();
+
+    galleryOpen = false;
+    clearWeather();
+    portal = null;
+    rawSnapshot = '';
+    mediaGeneration++;
+    mediaCache.clear();
+    tab = 'home';
+    arrivalStarted = false;
+
+    nav.hidden = true;
+    nav.replaceChildren();
+
+    main.replaceChildren();
+
+    document.title = 'Thank you for staying | RSAinn';
+
+    const card = el('article', null, 'panel');
+
+    card.style.textAlign = 'center';
+    card.style.padding = '32px 20px';
+    card.style.maxWidth = '600px';
+    card.style.margin = '20px auto';
+
+    const brand = el('h1', 'RSAinn');
+
+    brand.style.color = '#D4AF37';
+    brand.style.fontSize = '36px';
+    brand.style.marginBottom = '8px';
+
+    const tagline = el(
+        'p',
+        'YOUR COASTAL GETAWAY'
+    );
+
+    tagline.style.letterSpacing = '2px';
+    tagline.style.fontSize = '12px';
+
+    card.append(
+        brand,
+        tagline,
+
+        el(
+            'h2',
+            'Thank you for staying with us!'
+        ),
+
+        el(
+            'p',
+            'We hope you enjoyed your stay and created wonderful memories on the South Coast.'
+        ),
+
+        el(
+            'p',
+            'Your personalised guest portal has now expired, but we would love to welcome you back again soon.'
+        )
+    );
+
+    const actions = el('div');
+
+    actions.style.display = 'grid';
+    actions.style.gap = '12px';
+    actions.style.margin = '28px 0';
+
+    addLink(
+        actions,
+        'â˜… Leave us a review',
+        'https://g.page/r/CQaT1bSjSBAHEAE/review'
+    );
+
+    addLink(
+        actions,
+        'Contact us on WhatsApp',
+        'https://wa.me/27678908034'
+    );
+
+    addLink(
+        actions,
+        'Book your next stay',
+        'https://rsainn.co.za'
+    );
+
+    addLink(
+        actions,
+        'Email us',
+        'mailto:info@rsainn.co.za'
+    );
+
+    for (const a of actions.querySelectorAll('a')) {
+        a.style.display = 'block';
+        a.style.textAlign = 'center';
+        a.style.padding = '14px 16px';
+        a.style.borderRadius = '10px';
+        a.style.background = '#0F2B26';
+        a.style.color = '#D4AF37';
+        a.style.textDecoration = 'none';
+        a.style.fontWeight = '600';
+    }
+
+    card.append(
+        actions,
+
+        el(
+            'p',
+            'We look forward to welcoming you back!'
+        ),
+
+        el('p', 'Warm regards,'),
+
+        el('strong', 'The RSAinn Team')
+    );
+
+    main.append(card);
+}
+
+/* =========================================
+   ERROR HANDLING
+   ========================================= */
+
+function fail(message) {
+    closeGalleryViewer();
+    closeConfirmation();
+
+    if (
+        !owner &&
+        message === 'Your guest portal has expired.'
+    ) {
+        showExpiredPortal();
+        return;
+    }
+
+    galleryOpen = false;
+    clearWeather();
+    portal = null;
+    rawSnapshot = '';
+    mediaGeneration++;
+    mediaCache.clear();
+
+    nav.hidden = true;
+    nav.replaceChildren();
+
+    main.replaceChildren(
+        el('h1', 'Guest portal'),
+        el('p', message)
+    );
+
+    if (owner) {
+        addLink(
+            main,
+            'Staff sign in',
+            new URL('admin.html', location.href).href
+        );
+    }
+}
+
+/* =========================================
+   LOAD AND UPDATE GUEST PORTAL
+   ========================================= */
+
+async function load() {
+    const greetingNode = main.querySelector('.hero-greeting');
+    if (greetingNode && portal) greetingNode.textContent = greeting();
+    if (busy || confirming) return;
+    void refreshWeather();
+
+    busy = true;
+
+    try {
+        if (
+            !owner &&
+            !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+                .test(token || '')
+        ) {
+            fail(
+                'Please open your personalised guest link.'
+            );
+
+            return;
+        }
+
+        const data = owner
+            ? await preview()
+            : check(
+                await db.rpc(
+                    'get_guest_portal',
+                    { p_token: token }
+                )
+            );
+
+        if (!data?.success) {
+            fail(
+                data?.message ||
+                'This guest link is unavailable.'
+            );
+
+            return;
+        }
+
+        if (isExpired(data)) {
+            showExpiredPortal();
+            return;
+        }
+
+        const snapshot = JSON.stringify(data);
+        if (snapshot !== rawSnapshot || !portal) {
+            rawSnapshot = snapshot;
+            mediaGeneration++;
+            mediaCache.clear();
+            const open = [
+                ...main.querySelectorAll('details[open]')
+            ].map(d => d.id);
+
+            const previouslyCheckedIn =
+                hasCheckedIn();
+
+            if (portal && portal.property.slug !== data.property.slug) clearWeather();
+            portal = data;
+
+            if (
+                !previouslyCheckedIn &&
+                hasCheckedIn()
+            ) {
+                closeConfirmation();
+
+                arrivalStarted = false;
+                tab = 'home';
+            }
+
+            render();
+
+            for (const id of open) {
+                const d = document.getElementById(id);
+
+                if (d) {
+                    d.open = true;
+                }
+            }
+        }
+
+    } catch (e) {
+        console.warn('Portal load failed:', e);
+
+        if (isExpired(portal)) {
+            showExpiredPortal();
+            return;
+        }
+
+        if (portal) return; // Keep the last valid view during transient network errors.
+
+        fail(
+            owner
+                ? 'Unable to open staff preview. Sign in and try again.'
+                : 'Unable to load your portal. Please reconnect and refresh.'
+        );
+
+    } finally {
+        busy = false;
+    }
+}
+
+/* =========================================
+   PRIVATE MEDIA RETRIEVAL
+   ========================================= */
+
+async function resolveMedia(data, scope, key) {
+    const cacheKey = scope + ':' + (key || '');
+    const cached = mediaCache.get(cacheKey);
+    if (cached && cached.until > Date.now()) return cached.result;
+    const generation = mediaGeneration;
+    let urls = {}, extra = [];
+    if (owner) {
+        const selected = scope === 'section'
+            ? data.sections.filter(s => s.section_key === key) : [];
+        if (selected.length) {
+            extra = check(await db.from('section_images').select('*')
+                .in('section_id', selected.map(s => s.id))
+                .eq('visible', true).order('sort_order'));
+        }
+        const cats = {beaches:['beach','beaches'],restaurants:['restaurant','restaurants'],activities:['activity','activities'],attractions:['attraction','attractions'],shopping:['shopping','shop']};
+        const rows = scope === 'hero' ? [data.hero].filter(Boolean) : scope === 'gallery' ? data.gallery : [
+            ...selected, ...data.attractions.filter(a => (cats[key] || []).includes(String(a.category).toLowerCase()))
+        ];
+        const paths = [...new Set(rows.map(r => r.image_url).filter(u => u?.startsWith('private:')).map(u => u.slice(8)).concat(extra.map(r => r.storage_path)))];
+        for (let n = 0; n < paths.length; n += 100) {
+            const signed = check(await db.storage.from('portal-media').createSignedUrls(paths.slice(n,n+100),120));
+            for (const item of signed || []) if (item.path && item.signedUrl && !item.error) urls[item.path] = item.signedUrl;
+        }
+    } else {
+        const r = await fetch(RSAINN_CONFIG.supabaseUrl + '/functions/v1/portal-media', {
+            method: 'POST',
+            headers: {'Content-Type':'application/json','apikey':RSAINN_CONFIG.supabaseKey},
+            body: JSON.stringify({token, scope, section_key:key})
+        });
+        if (!r.ok) throw Error('Media unavailable');
+        ({urls, extra} = await r.json());
+    }
+    const result = {urls, extra};
+    if (generation === mediaGeneration && portal && !isExpired(portal)) {
+        mediaCache.set(cacheKey, {result, until: Math.min(Date.now()+90000, owner ? Infinity : Date.parse(data.expires_at))});
+    }
+    return result;
+}
+
+/* =========================================
+   AUTOMATIC UPDATES AND EXPIRY
+   ========================================= */
+
+load();
+
+setInterval(() => {
+    if (isExpired(portal)) {
+        showExpiredPortal();
+    }
+
+    if (!document.hidden && !confirming) {
+        load();
+    }
+}, 15000);
+
+setInterval(() => {
+    if (isExpired(portal)) {
+        showExpiredPortal();
+    }
+}, 1000);
+
+document.addEventListener(
+    'visibilitychange',
+    () => {
+        if (!document.hidden) {
+            if (isExpired(portal)) {
+                showExpiredPortal();
+            }
+
+            if (!confirming) {
+                load();
+            }
+        }
+    }
+);
+
+window.addEventListener(
+    'hashchange',
+    () => location.reload()
+);
