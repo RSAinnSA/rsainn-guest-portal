@@ -498,6 +498,7 @@ function welcomeImage(root) {
     pill.hidden = true;
     frame.append(pill);
     root.append(frame);
+appendStayStatus(root);
     queueMicrotask(refreshWeather);
     if (h?.image_url) bindMedia(frame, 'hero');
 }
@@ -1710,18 +1711,6 @@ function render() {
     if (tab === 'home') {
 
 
-        if (!owner) {
-            const status = el(
-                'p',
-                '\u2713 Checked in \u2013 Enjoy your stay'
-            );
-
-            status.style.color = '#1E433B';
-            status.style.fontWeight = '600';
-
-            main.append(status);
-        }
-
         const hero = el('article');
 
         welcomeImage(main);
@@ -2241,3 +2230,12 @@ window.addEventListener(
     'hashchange',
     () => location.reload()
 );
+/* Update the stay countdown every second */
+
+setInterval(() => {
+
+    if (portal && !isExpired(portal)) {
+        updateStayStatus();
+    }
+
+}, 1000);
