@@ -157,12 +157,14 @@ function clearWeather() {
 function paintWeather() {
     const pill = main.querySelector('.hero-weather');
     if (!pill) return;
+    const credit = main.querySelector('.hero-weather-credit');
     const state = weatherState;
     const w = state?.weather;
     if (!portal || isExpired(portal) || state?.slug !== portal.property.slug ||
         !Number.isFinite(w?.current?.temperature) ||
         Date.now() - Date.parse(state.fetched_at) > 3 * 60 * 60 * 1000) {
         pill.hidden = true;
+        if (credit) credit.hidden = true;
         return;
     }
     const today = new Intl.DateTimeFormat('en-CA', {
@@ -187,6 +189,7 @@ function paintWeather() {
     if (stale) pill.append(el('span', 'Updated earlier', 'weather-stale'));
     pill.title = `${w.current.condition || 'Weather'} \u00b7 Today's rain probability \u00b7 WeatherAPI.com`;
     pill.hidden = false;
+    if (credit) credit.hidden = false;
 }
 
 async function refreshWeather() {
@@ -238,14 +241,19 @@ function welcomeImage(root) {
     const pill = el('div', null, 'hero-weather');
     pill.hidden = true;
     frame.append(pill);
-    const attribution = el('a', 'WeatherAPI.com', 'hero-weather-credit');
-    attribution.href = 'https://www.weatherapi.com/';
-    attribution.target = '_blank';
-    attribution.rel = 'noopener noreferrer';
-    frame.append(attribution);
     root.append(frame);
     queueMicrotask(refreshWeather);
     if (h?.image_url) bindMedia(frame, 'hero');
+}
+function appendWeatherCredit() {
+    if (!main.querySelector('.hero-weather')) return;
+    const attribution = el('a', 'Weather data by WeatherAPI.com', 'hero-weather-credit');
+    attribution.href = 'https://www.weatherapi.com/';
+    attribution.target = '_blank';
+    attribution.rel = 'noopener noreferrer';
+    attribution.hidden = true;
+    main.append(attribution);
+    paintWeather();
 }
 function galleryPanel() {
     const s = portal.sections.find(s => s.tab === 'home' && s.section_key === 'gallery');
@@ -889,6 +897,7 @@ function renderArrival() {
     );
 
     main.append(promo);
+    appendWeatherCredit();
 }
 
 /* =========================================
@@ -1533,6 +1542,7 @@ function render() {
     );
 
     main.append(promo);
+    appendWeatherCredit();
 
     renderNavigation();
 }
