@@ -1168,13 +1168,14 @@ function section(s) {
     }
 
     if (tab === 'explore') {
-        const cats = {
-            beaches: ['beach', 'beaches'],
-            restaurants: ['restaurant', 'restaurants'],
-            activities: ['activity', 'activities'],
-            attractions: ['attraction', 'attractions'],
-            shopping: ['shopping', 'shop']
-        };
+      const cats = {
+    beaches: ['beach', 'beaches'],
+    restaurants: ['restaurant', 'restaurants'],
+    activities: ['activity', 'activities'],
+    attractions: ['attraction', 'attractions'],
+    family: ['family'],
+    shopping: ['shopping', 'shop']
+};
 
         for (const a of portal.attractions || []) {
             if (
