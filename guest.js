@@ -2703,7 +2703,11 @@ function renderEmergencyInformation(root) {
    const address =
     'Driftsands - Unit 108, 79 Colin Street, ' +
     'Uvongo Main Beach, KwaZulu-Natal, South Africa';
-
+const property = card(
+    'Your current accommodation',
+    '#0F2B26',
+    '#F4EFE6'
+);
   const propertyName = el(
     'strong',
     'Driftsands - Unit 108'
