@@ -75,7 +75,13 @@
 
     <script defer src="config.js"></script>
 
-    <script defer src="guest.js?v=10"></script>
+    <script>
+    document.addEventListener('DOMContentLoaded', function () {
+        const script = document.createElement('script');
+        script.src = 'guest.js?t=' + Date.now();
+        document.head.appendChild(script);
+    });
+</script>
 
 </head>
 
