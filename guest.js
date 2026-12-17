@@ -2704,29 +2704,56 @@ function renderEmergencyInformation(root) {
     'Driftsands - Unit 108, 79 Colin Street, ' +
     'Uvongo Main Beach, KwaZulu-Natal, South Africa';
 
-    const property = card(
-        'Your current accommodation',
-        '#0F2B26',
-        '#F4EFE6'
-    );
+  const propertyName = el(
+    'strong',
+    'Driftsands - Unit 108'
+);
 
-    const propertyName = el(
-        'strong',
-        'Driftsands - Unit 108'
-    );
+Object.assign(propertyName.style, {
+    color: '#D4AF37',
+    display: 'block',
+    fontSize: '18px',
+    margin: '0 0 6px 0'
+});
 
-    propertyName.style.color = '#D4AF37';
+const addressBlock = el('div');
 
-    property.append(
-        propertyName,
-        el('p', '79 Colin Street'),
-        el('p', 'Uvongo, KwaZulu-Natal, South Africa'),
-        el(
-            'p',
-            'Provide this address and your unit number ' +
-            'when requesting emergency assistance.'
-        )
-    );
+Object.assign(addressBlock.style, {
+    display: 'block',
+    lineHeight: '1.5',
+    margin: '0',
+    padding: '0',
+    whiteSpace: 'pre-line'
+});
+
+addressBlock.textContent =
+    '79 Colin Street\n' +
+    'Uvongo Main Beach\n' +
+    'KwaZulu-Natal, South Africa';
+
+const addressGroup = el('div');
+
+addressGroup.append(
+    propertyName,
+    addressBlock
+);
+
+const addressNote = el(
+    'p',
+    'Provide this address and your unit number ' +
+    'when requesting emergency assistance.'
+);
+
+Object.assign(addressNote.style, {
+    margin: '4px 0',
+    fontSize: '14px',
+    lineHeight: '1.5'
+});
+
+property.append(
+    addressGroup,
+    addressNote
+);
 
     const copy = el('button', 'Copy property address');
 
