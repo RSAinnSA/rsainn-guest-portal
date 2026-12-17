@@ -745,32 +745,74 @@ function styledButton(label, callback, secondary = false) {
 function contact(root) {
     const h = portal.host || {};
     const p = phone(h.phone);
-
-    root.append(el('p', h.name || 'RSAinn'));
-
-    if (/^\+?[0-9]{7,15}$/.test(p)) {
-        addLink(root, 'Call host', 'tel:' + p);
-
-        if (p.startsWith('+')) {
-            addLink(
-                root,
-                'WhatsApp host',
-                'https://wa.me/' + p.slice(1)
-            );
-        }
+    const valid = /^\+?[0-9]{7,15}$/.test(p);
+    const panel = el('div');
+    Object.assign(panel.style, {
+        background: '#071d17', color: '#F4EFE6', padding: '16px',
+        border: '1px solid #28483e', borderRadius: '20px',
+        display: 'grid', gap: '14px', minWidth: '0'
+    });
+    panel.append(el('strong', 'How can we help?'),
+        el('p', 'Contact your host for assistance with access, security, water supply, electrical problems or other concerns.'));
+    const topics = el('div');
+    Object.assign(topics.style, {display:'flex', flexWrap:'wrap', gap:'8px'});
+    const wa = valid && p.startsWith('+') ? 'https://wa.me/' + p.slice(1) : null;
+    let selected = '';
+    const topicButtons = [];
+    const messageUrl = () => wa + (selected ? '?text=' + encodeURIComponent('Hi, I need assistance with: ' + selected + '.') : '');
+    const whatsapp = wa ? link('Message on WhatsApp', wa) : null;
+    for (const topic of ['Access problems','Security concerns','Water supply issues','Electrical problems','Other urgent concerns']) {
+        const chip = el('button', topic);
+        chip.type = 'button';
+        chip.setAttribute('aria-pressed','false');
+        Object.assign(chip.style, {background:'transparent',color:'#F4EFE6',border:'1px solid #416055',borderRadius:'12px',padding:'9px 11px',margin:'0',fontSize:'13px',whiteSpace:'normal'});
+        chip.onclick = () => {
+            selected = selected === topic ? '' : topic;
+            for (const item of topicButtons) {
+                const active = item.textContent === selected;
+                item.setAttribute('aria-pressed', String(active));
+                item.style.borderColor = active ? '#D4AF37' : '#416055';
+                item.style.color = active ? '#D4AF37' : '#F4EFE6';
+            }
+            if (whatsapp) whatsapp.href = messageUrl();
+        };
+        if (!wa) chip.disabled = true;
+        topicButtons.push(chip); topics.append(chip);
     }
-
-    if (h.email) {
-        addLink(root, 'Email host', 'mailto:' + h.email);
+    if (wa) panel.append(topics);
+    const card = el('div');
+    Object.assign(card.style,{background:'#04120e',border:'1px solid #28483e',borderRadius:'16px',padding:'14px',display:'grid',gap:'8px'});
+    card.append(el('strong','Host: ' + (h.name || 'RSAinn Holiday Getaways')));
+    if (valid) {
+        card.append(el('span','Contact Number:'));
+        const number = el('strong', String(h.phone || p));
+        Object.assign(number.style,{color:'#D4AF37',fontSize:'22px',overflowWrap:'anywhere'});
+        card.append(number);
     }
-
-    if (!p && !h.email) {
-        addLink(
-            root,
-            'Contact RSAinn',
-            'https://wa.me/27678908034'
-        );
+    panel.append(card);
+    const actions = el('div');
+    Object.assign(actions.style,{display:'grid',gridTemplateColumns:'repeat(2,minmax(0,1fr))',gap:'10px'});
+    function styleAction(node, background, full = false) {
+        if (!node) return;
+        Object.assign(node.style,{display:'flex',alignItems:'center',justifyContent:'center',textAlign:'center',background,color:'#FFFFFF',border:'1px solid #416055',borderRadius:'12px',padding:'13px 8px',margin:'0',fontWeight:'600',fontSize:'14px',textDecoration:'none',whiteSpace:'normal',minWidth:'0',boxSizing:'border-box'});
+        if (full) node.style.gridColumn = '1 / -1';
+        actions.append(node);
     }
+    if (valid) {
+        const copy = el('button','Copy Number');
+        copy.type = 'button';
+        copy.onclick = async () => {
+            try { await navigator.clipboard.writeText(p); copy.textContent = 'Copied'; }
+            catch { copy.textContent = 'Copy manually'; }
+        };
+        styleAction(copy,'#1E433B');
+        styleAction(link('Call host','tel:' + p),'#8C1D18');
+    }
+    styleAction(whatsapp,'#14532D',true);
+    if (h.email) styleAction(link('Email host','mailto:' + h.email),'#1E433B',true);
+    if (!valid && !h.email) styleAction(link('Contact RSAinn','https://wa.me/27678908034'),'#14532D',true);
+    panel.append(actions);
+    root.append(panel);
 }
 
 /* =========================================
@@ -814,7 +856,7 @@ function section(s) {
         );
     }
 
-    // V9 â€” policy documents (public static HTML, no guest token).
+    // V9 — policy documents (public static HTML, no guest token).
     if (s.tab === 'info' && s.section_key === 'policies') {
         const documents = [
             ['Guest Policies & House Rules', 'house-rules.html'],
