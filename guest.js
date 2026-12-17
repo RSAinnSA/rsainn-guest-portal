@@ -890,6 +890,205 @@ function section(s) {
 
     const p = portal.property;
     const g = portal.guest;
+        if (s.tab === 'info' && s.section_key === 'faq') {
+
+        const questions = [
+
+            [
+                'What time is check-in?',
+                'Your scheduled check-in time is ' +
+                (g.check_in_time || '14:00').slice(0, 5) +
+                '. Early check-in may be arranged with your host, subject to availability.'
+            ],
+
+            [
+                'What time is check-out?',
+                'Your scheduled check-out time is ' +
+                (g.check_out_time || '10:00').slice(0, 5) +
+                '. Please follow the check-out instructions under the Stay tab.'
+            ],
+
+            [
+                'What is the Wi-Fi password?',
+                'Your Wi-Fi network name and password are available under the Wi-Fi section of the Info tab.',
+                'info', 'wifi'
+            ],
+
+            [
+                'Where should I park?',
+                'Please park only in your allocated parking bay. For Driftsands 108, use parking bay 108. Reversing into the parking bay is recommended.',
+                'stay', 'check-in'
+            ],
+
+            [
+                'Where do I return the keys?',
+                'Please return your keys to the designated key return box near the complex gate, against the wall. Refer to your check-out instructions.',
+                'stay', 'check-out'
+            ],
+
+            [
+                'How do I contact the host?',
+                'Your host is available through the Contact Host section, where you can call, send a WhatsApp message or email.',
+                'info', 'contact'
+            ],
+
+            [
+                'How do I use the gas braai?',
+                'Please follow the appliance instructions. Never leave the braai unattended and ensure the gas supply is switched off after use.'
+            ],
+
+            [
+                'Where is the nearest shop?',
+                'Please visit the Explore tab for local recommendations or contact your host for assistance.',
+                'explore'
+            ],
+
+            [
+                'Can I arrange a late check-out?',
+                'Late check-out may be available by prior arrangement with your host. Additional charges may apply.',
+                'info', 'contact'
+            ],
+
+            [
+                'What if there is a power or water outage?',
+                'Please contact your host for assistance and updates regarding any interruption to essential services.',
+                'info', 'contact'
+            ],
+
+            [
+                'What if something is damaged or not working?',
+                'Please notify your host as soon as possible so that we can assist you.',
+                'info', 'contact'
+            ],
+
+            [
+                'Where can I find nearby beaches and restaurants?',
+                'Visit the Explore tab for local beaches, restaurants, activities and attractions.',
+                'explore'
+            ],
+
+            [
+                'Where can I find the house rules?',
+                'The applicable guest policies, house rules and other important information are available under Policies.',
+                'info', 'policies'
+            ],
+
+            [
+                'How do I book another stay?',
+                'We would love to welcome you back! Visit rsainn.co.za to explore our accommodation options and book your next South Coast getaway.'
+            ]
+
+        ];
+
+        const faqList = el('div');
+
+        Object.assign(faqList.style, {
+            display: 'grid',
+            gap: '10px',
+            marginTop: '16px'
+        });
+
+        function addQuestion(item) {
+
+            const [question, answer, targetTab, targetKey] = item;
+
+            const card = el('details');
+
+            Object.assign(card.style, {
+                margin: '0',
+                padding: '14px',
+                border: '1px solid rgba(128,128,128,0.35)',
+                borderRadius: '12px',
+                background: 'transparent',
+                color: 'inherit',
+                boxShadow: 'none'
+            });
+
+            const heading = el('summary', question);
+
+            Object.assign(heading.style, {
+                cursor: 'pointer',
+                fontWeight: '600',
+                fontSize: '15px',
+                color: 'inherit'
+            });
+
+            const description = el('p', answer);
+
+            Object.assign(description.style, {
+                marginTop: '12px',
+                marginBottom: '4px',
+                lineHeight: '1.6',
+                fontSize: '14px'
+            });
+
+            card.append(heading, description);
+
+            if (targetTab) {
+
+                const button = styledButton(
+                    'View information',
+                    () => go(targetTab, targetKey)
+                );
+
+                card.append(button);
+
+            }
+
+            if (question === 'How do I book another stay?') {
+
+                addLink(
+                    card,
+                    'Visit RSAinn website',
+                    'https://rsainn.co.za'
+                );
+
+            }
+
+            card.addEventListener('toggle', () => {
+
+                if (!card.open) return;
+
+                for (const other of faqList.querySelectorAll('details')) {
+
+                    if (other !== card) {
+                        other.open = false;
+                    }
+
+                }
+
+            });
+
+            faqList.append(card);
+
+        }
+
+        questions.slice(0, 6).forEach(addQuestion);
+
+        let expanded = false;
+
+        const more = styledButton(
+            'Show more questions',
+            () => {
+
+                expanded = !expanded;
+
+                faqList.replaceChildren();
+
+                questions
+                    .slice(0, expanded ? questions.length : 6)
+                    .forEach(addQuestion);
+
+                more.textContent = expanded
+                    ? 'Show fewer questions'
+                    : 'Show more questions';
+
+            }
+        );
+
+        d.append(faqList, more);
+
+    }
 
     if (s.section_key === 'wifi') {
         d.append(
