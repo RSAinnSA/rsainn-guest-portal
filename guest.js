@@ -139,6 +139,93 @@ function greeting() {
     const hour = Number(new Intl.DateTimeFormat('en-GB', {timeZone:'Africa/Johannesburg',hour:'2-digit',hourCycle:'h23'}).format(new Date()));
     return (hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening') + ', ' + (portal.guest.first_name || 'guest');
 }
+/* =========================================
+   HERO WEATHER â€” independent of portal rendering
+   ========================================= */
+let weatherState = null;
+let weatherPending = null;
+let weatherRetryAt = 0;
+let weatherEpoch = 0;
+
+function clearWeather() {
+    weatherEpoch++;
+    weatherState = null;
+    weatherPending = null;
+    weatherRetryAt = 0;
+}
+
+function paintWeather() {
+    const pill = main.querySelector('.hero-weather');
+    if (!pill) return;
+    const state = weatherState;
+    const w = state?.weather;
+    if (!portal || isExpired(portal) || state?.slug !== portal.property.slug ||
+        !Number.isFinite(w?.current?.temperature) ||
+        Date.now() - Date.parse(state.fetched_at) > 3 * 60 * 60 * 1000) {
+        pill.hidden = true;
+        return;
+    }
+    const today = new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'Africa/Johannesburg', year: 'numeric', month: '2-digit', day: '2-digit'
+    }).formatToParts(new Date());
+    const part = type => today.find(p => p.type === type)?.value;
+    const day = w.forecast?.find(d => d.date === `${part('year')}-${part('month')}-${part('day')}`);
+    const stale = state.stale || Date.now() >= Date.parse(state.expires_at);
+    const icon = el('img');
+    icon.alt = w.current.condition || 'Weather';
+    icon.referrerPolicy = 'no-referrer';
+    try {
+        const u = new URL(w.current.icon);
+        if (u.protocol === 'https:' && u.hostname === 'cdn.weatherapi.com') icon.src = u.href;
+    } catch {}
+    pill.replaceChildren();
+    if (icon.hasAttribute('src')) pill.append(icon);
+    pill.append(el('strong', `${Math.round(w.current.temperature)}Â°C`));
+    if (Number.isFinite(day?.rain_chance)) {
+        pill.append(el('span', 'Â·', 'weather-separator'), el('span', `${day.rain_chance}% rain`));
+    }
+    if (stale) pill.append(el('span', 'Updated earlier', 'weather-stale'));
+    pill.title = `${w.current.condition || 'Weather'} Â· Today's rain probability Â· WeatherAPI.com`;
+    pill.hidden = false;
+}
+
+async function refreshWeather() {
+    if (!portal || isExpired(portal) || document.hidden || !main.querySelector('.hero-weather')) return;
+    const slug = portal.property.slug;
+    paintWeather();
+    if (weatherPending || Date.now() < weatherRetryAt ||
+        (weatherState?.slug === slug && Date.parse(weatherState.expires_at) > Date.now())) return;
+    const epoch = weatherEpoch;
+    weatherRetryAt = Date.now() + 60000;
+    const request = (async () => {
+        const headers = {'Content-Type': 'application/json', apikey: RSAINN_CONFIG.supabaseKey};
+        let body = {token};
+        if (owner) {
+            const session = check(await db.auth.getSession()).session;
+            if (!session?.access_token) throw Error('Staff session unavailable');
+            headers.Authorization = `Bearer ${session.access_token}`;
+            body = {preview: true, property_slug: slug};
+        }
+        const response = await fetch(RSAINN_CONFIG.supabaseUrl + '/functions/v1/portal-weather', {
+            method: 'POST', headers, body: JSON.stringify(body), signal: AbortSignal.timeout(12000)
+        });
+        if (!response.ok) throw Error('Weather unavailable');
+        const result = await response.json();
+        if (!result.success || !Number.isFinite(result.weather?.current?.temperature) ||
+            !Number.isFinite(Date.parse(result.fetched_at)) || !Number.isFinite(Date.parse(result.expires_at))) throw Error('Weather unavailable');
+        if (epoch !== weatherEpoch || !portal || isExpired(portal) || portal.property.slug !== slug) return;
+        weatherState = {...result, slug};
+        if (result.stale) weatherRetryAt = Date.now() + 5 * 60000;
+        paintWeather();
+    })();
+    weatherPending = request;
+    try { await request; } catch {
+        if (epoch === weatherEpoch) paintWeather();
+    } finally {
+        if (weatherPending === request) weatherPending = null;
+    }
+}
+
 function welcomeImage(root) {
     const frame = el('div', null, 'daily-hero');
     const h = portal.hero;
@@ -146,9 +233,18 @@ function welcomeImage(root) {
     const photo = frame.querySelector('img');
     if (photo) { photo.loading = 'eager'; photo.fetchPriority = 'high'; }
     const overlay = el('div', null, 'hero-overlay');
-    overlay.append(el('small', 'YOUR SOUTH COAST ESCAPE'), el('h1', greeting(), 'hero-greeting'), el('p', portal.property.name + (portal.property.name === 'Driftsands 108' ? ' – Uvongo Beach' : '')));
+    overlay.append(el('small', 'YOUR SOUTH COAST ESCAPE'), el('h1', greeting(), 'hero-greeting'), el('p', portal.property.name + (portal.property.name === 'Driftsands 108' ? ' â€“ Uvongo Beach' : '')));
     frame.append(overlay);
+    const pill = el('div', null, 'hero-weather');
+    pill.hidden = true;
+    frame.append(pill);
+    const attribution = el('a', 'WeatherAPI.com', 'hero-weather-credit');
+    attribution.href = 'https://www.weatherapi.com/';
+    attribution.target = '_blank';
+    attribution.rel = 'noopener noreferrer';
+    frame.append(attribution);
     root.append(frame);
+    queueMicrotask(refreshWeather);
     if (h?.image_url) bindMedia(frame, 'hero');
 }
 function galleryPanel() {
@@ -163,10 +259,10 @@ function renderNavigation() {
     nav.replaceChildren();
     for (
         const [t, icon, label] of [
-            ['home', '⌂', 'Home'],
-            ['stay', '▣', 'Stay'],
-            ['explore', '◇', 'Explore'],
-            ['info', 'ⓘ', 'Info']
+            ['home', 'âŒ‚', 'Home'],
+            ['stay', 'â–£', 'Stay'],
+            ['explore', 'â—‡', 'Explore'],
+            ['info', 'â“˜', 'Info']
         ]
     ) {
         const b = el('button');
@@ -193,12 +289,12 @@ function renderGallery() {
     nav.hidden = !hasCheckedIn();
     if (!nav.hidden) renderNavigation();
     const heading = el('div', null, 'gallery-heading');
-    const back = el('button', '←', 'gallery-back');
+    const back = el('button', 'â†', 'gallery-back');
     back.type = 'button'; back.setAttribute('aria-label', 'Back to welcome');
     back.onclick = () => { galleryOpen = false; render(); window.scrollTo(0,0); };
     heading.append(back, el('h1', 'Gallery'));
     main.append(heading);
-    const status = el('p', 'Loading photographs…', 'muted');
+    const status = el('p', 'Loading photographsâ€¦', 'muted');
     const photos = el('div', null, 'gallery-photos');
     main.append(status, photos);
     const generation = mediaGeneration;
@@ -219,12 +315,12 @@ function renderGallery() {
         d.setAttribute('aria-label', 'Property photograph viewer');
         const top = el('div', null, 'gallery-viewer-top');
         const counter = el('span'); counter.setAttribute('aria-live','polite');
-        const close = el('button', '×'); close.setAttribute('aria-label','Close photograph viewer');
+        const close = el('button', 'Ã—'); close.setAttribute('aria-label','Close photograph viewer');
         top.append(counter, close);
         const stage = el('div', null, 'gallery-stage');
         const photo = el('img'); photo.referrerPolicy = 'no-referrer';
-        const prev = el('button', '‹', 'gallery-prev'); prev.setAttribute('aria-label','Previous photograph');
-        const next = el('button', '›', 'gallery-next'); next.setAttribute('aria-label','Next photograph');
+        const prev = el('button', 'â€¹', 'gallery-prev'); prev.setAttribute('aria-label','Previous photograph');
+        const next = el('button', 'â€º', 'gallery-next'); next.setAttribute('aria-label','Next photograph');
         stage.append(photo, prev, next);
         const caption = el('p', '', 'gallery-viewer-caption');
         d.append(top, stage, caption);
@@ -284,12 +380,12 @@ function renderGallery() {
         d.showModal(); close.focus(); show(index);
     }
     async function fetchPhotos() {
-        status.textContent='Loading photographs…'; photos.replaceChildren();
+        status.textContent='Loading photographsâ€¦'; photos.replaceChildren();
         try {
             const result=await getMedia();
             if (!valid()) return;
             items=(result.extra||[]).filter(r=>result.urls[r.storage_path]);
-            status.textContent=items.length ? `${items.length} photographs · Tap to enlarge` : 'No photographs are available yet.';
+            status.textContent=items.length ? `${items.length} photographs Â· Tap to enlarge` : 'No photographs are available yet.';
             items.forEach((r,i)=>{
                 const b=el('button',null,'gallery-thumb'); b.type='button';
                 b.setAttribute('aria-label',`Open photograph ${i+1}${r.caption ? ': '+r.caption : ''}`);
@@ -657,7 +753,7 @@ function renderArrival() {
             ),
 
             styledButton(
-                'Start your journey →',
+                'Start your journey â†’',
                 startArrival
             )
         );
@@ -697,7 +793,7 @@ function renderArrival() {
             if (next) {
                 d.append(
                     styledButton(
-                        'Continue →',
+                        'Continue â†’',
                         () => {
                             d.open = false;
 
@@ -863,7 +959,7 @@ function showCheckInConfirmation() {
     feedback.style.color = '#8C1D18';
 
     const successButton = styledButton(
-        '✓ Checked in – Everything is in order',
+        'âœ“ Checked in â€“ Everything is in order',
         () => submitCheckIn(
             'confirmed',
             null,
@@ -883,7 +979,7 @@ function showCheckInConfirmation() {
     );
 
     const cancelButton = styledButton(
-        'Not yet – Continue arrival',
+        'Not yet â€“ Continue arrival',
         () => {
             if (!confirming) closeConfirmation();
         },
@@ -1210,7 +1306,7 @@ function showCheckInSuccess(status, issue) {
         );
 
     } else {
-        const tick = el('p', '✓');
+        const tick = el('p', 'âœ“');
 
         tick.style.fontSize = '48px';
         tick.style.color = '#1E433B';
@@ -1234,7 +1330,7 @@ function showCheckInSuccess(status, issue) {
 
     dialog.append(
         styledButton(
-            'Explore your guest portal →',
+            'Explore your guest portal â†’',
             () => {
                 closeConfirmation();
 
@@ -1326,7 +1422,7 @@ function render() {
         const staff = el('article', null, 'panel');
 
         staff.append(
-            el('strong', 'Staff preview — sample guest')
+            el('strong', 'Staff preview â€” sample guest')
         );
 
         addLink(
@@ -1344,7 +1440,7 @@ function render() {
         if (!owner) {
             const status = el(
                 'p',
-                '✓ Checked in – Enjoy your stay'
+                'âœ“ Checked in â€“ Enjoy your stay'
             );
 
             status.style.color = '#1E433B';
@@ -1529,6 +1625,7 @@ function showExpiredPortal() {
     closeConfirmation();
 
     galleryOpen = false;
+    clearWeather();
     portal = null;
     rawSnapshot = '';
     mediaGeneration++;
@@ -1592,7 +1689,7 @@ function showExpiredPortal() {
 
     addLink(
         actions,
-        '★ Leave us a review',
+        'â˜… Leave us a review',
         'https://g.page/r/CQaT1bSjSBAHEAE/review'
     );
 
@@ -1658,6 +1755,7 @@ function fail(message) {
     }
 
     galleryOpen = false;
+    clearWeather();
     portal = null;
     rawSnapshot = '';
     mediaGeneration++;
@@ -1688,6 +1786,7 @@ async function load() {
     const greetingNode = main.querySelector('.hero-greeting');
     if (greetingNode && portal) greetingNode.textContent = greeting();
     if (busy || confirming) return;
+    void refreshWeather();
 
     busy = true;
 
@@ -1739,6 +1838,7 @@ async function load() {
             const previouslyCheckedIn =
                 hasCheckedIn();
 
+            if (portal && portal.property.slug !== data.property.slug) clearWeather();
             portal = data;
 
             if (
