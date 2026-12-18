@@ -14,6 +14,7 @@ let arrivalStarted = false;
 let confirmationDialog = null;
 let rawSnapshot = '';
 let galleryOpen = false;
+let activeApplianceId = null;
 const mediaCache = new Map();
 let mediaGeneration = 0;
 
@@ -816,6 +817,340 @@ function contact(root) {
 }
 
 /* =========================================
+   APPLIANCE GUIDES
+   ========================================= */
+
+function applianceRows(value) {
+    return (Array.isArray(value) ? value : [])
+        .filter(row => row && row.visible !== false)
+        .sort((a, b) => (Number(a.sort_order) || 0) - (Number(b.sort_order) || 0));
+}
+
+function availableAppliances() {
+    return applianceRows(portal?.appliances).filter(a => a.id && a.name);
+}
+
+function applianceSectionAvailable() {
+    return portal?.sections?.some(s => s.tab === 'stay' && s.section_key === 'appliances' && s.visible !== false);
+}
+
+function applianceSymbol(icon) {
+    const name = String(icon || '').toLowerCase().replace(/[^a-z]/g, '');
+    return ({
+        flame: '\u{1F525}', braai: '\u{1F525}', grill: '\u{1F525}', gas: '\u{1F525}',
+        microwave: '\u25A6', oven: '\u25A6', stove: '\u25A6', hob: '\u25A6',
+        kettle: '\u2615', coffee: '\u2615', toaster: '\u25A4',
+        fridge: '\u2744', refrigerator: '\u2744', aircon: '\u2744',
+        fan: '\u2733', tv: '\u25A3', television: '\u25A3',
+        washingmachine: '\u25CE', dishwasher: '\u25CE'
+    })[name] || '\u2699';
+}
+
+function openAppliance(id) {
+    if (!portal || !hasCheckedIn() || !applianceSectionAvailable()) return;
+    if (isExpired(portal)) { showExpiredPortal(); return; }
+    if (!availableAppliances().some(a => a.id === id)) return;
+    closeGalleryViewer();
+    galleryOpen = false;
+    activeApplianceId = id;
+    tab = 'stay';
+    render();
+    window.scrollTo(0, 0);
+    main.querySelector('#appliance-guide-title')?.focus({preventScroll:true});
+}
+
+function renderApplianceMenu(root) {
+    const items = availableAppliances();
+    if (!Array.isArray(portal.appliances)) {
+        root.append(el('p', 'Appliance guides are temporarily unavailable. Please contact your host if you need assistance.', 'muted'));
+        return;
+    }
+    if (!items.length) {
+        root.append(el('p', 'No appliance guides are available yet.', 'muted'));
+        return;
+    }
+
+    const search = el('input');
+    search.type = 'search';
+    search.placeholder = 'Search appliances';
+    search.setAttribute('aria-label', 'Search appliances');
+    search.autocomplete = 'off';
+    Object.assign(search.style, {
+        display:'block', width:'100%', padding:'13px 14px', margin:'14px 0 8px',
+        border:'1px solid #C9C3B6', borderRadius:'12px',
+        background:'#FFFFFF', color:'#0F2B26', font:'inherit', fontSize:'16px'
+    });
+
+    const status = el('p', '', 'muted');
+    status.setAttribute('role', 'status');
+    status.style.margin = '8px 0';
+    const list = el('div');
+    Object.assign(list.style, {display:'grid', gap:'10px'});
+
+    function filter() {
+        const words = search.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+        list.replaceChildren();
+        const matches = items.filter(a => {
+            const haystack = [a.name, a.brand, a.model, a.subtitle, a.description, a.icon,
+                ...applianceRows(a.instructions).map(i => [i.title, i.description].filter(Boolean).join(' '))
+            ].filter(Boolean).join(' ').toLowerCase();
+            return words.every(word => haystack.includes(word));
+        });
+        status.textContent = matches.length
+            ? matches.length + (matches.length === 1 ? ' appliance guide' : ' appliance guides')
+            : 'No matching appliances. Try another search.';
+        for (const a of matches) {
+            const b = el('button');
+            b.type = 'button';
+            Object.assign(b.style, {
+                display:'flex', alignItems:'center', gap:'12px', textAlign:'left',
+                width:'100%', minHeight:'82px', margin:'0', padding:'12px',
+                borderRadius:'14px', background:'#F4EFE6', color:'#0F2B26',
+                border:'1px solid #D9D1C2', whiteSpace:'normal'
+            });
+            const thumb = el('div');
+            Object.assign(thumb.style, {width:'66px',height:'66px',flex:'0 0 66px',
+                borderRadius:'10px',overflow:'hidden',background:'#0F2B26',
+                color:'#D4AF37',display:'grid',placeItems:'center',fontSize:'26px'});
+            const symbol = el('span', applianceSymbol(a.icon));
+            symbol.setAttribute('aria-hidden','true');
+            thumb.append(symbol);
+            // Private photographs load only when the guest opens their guide.
+            if (typeof a.image_url === 'string' && !a.image_url.startsWith('private:')) {
+                image(thumb, a.image_url, '');
+                const img = thumb.querySelector('img');
+                if (img) {
+                    Object.assign(img.style, {width:'66px',height:'66px',objectFit:'cover',borderRadius:'0'});
+                    img.hidden = true;
+                    img.loading = 'eager';
+                    img.addEventListener('load', () => { symbol.hidden = true; img.hidden = false; });
+                    img.addEventListener('error', () => { img.hidden = true; symbol.hidden = false; });
+                    if (img.complete && img.naturalWidth) { symbol.hidden = true; img.hidden = false; }
+                }
+            }
+            const copy = el('div');
+            Object.assign(copy.style,{flex:'1',minWidth:'0',overflowWrap:'anywhere'});
+            const title = el('strong', a.name);
+            title.style.fontSize = '15px';
+            copy.append(title);
+            const subtitle = a.subtitle || [a.brand, a.model].filter(Boolean).join(' ');
+            if (subtitle) {
+                const small = el('small', subtitle);
+                Object.assign(small.style,{fontSize:'12px',lineHeight:'1.5',fontWeight:'400',marginTop:'4px'});
+                copy.append(small);
+            }
+            const arrow = el('span','\u203A');
+            arrow.setAttribute('aria-hidden','true');
+            Object.assign(arrow.style,{fontSize:'25px',color:'#1E433B',flex:'0 0 auto'});
+            b.append(thumb, copy, arrow);
+            b.onclick = () => openAppliance(a.id);
+            list.append(b);
+        }
+    }
+
+    search.addEventListener('input', filter);
+    root.append(search, status, list);
+    filter();
+}
+
+function appliancePhoto(root, url, caption, applianceId, hero = false, showCaption = false) {
+    if (typeof url !== 'string' || !url) return;
+    const wrap = el('figure');
+    Object.assign(wrap.style, {margin:'12px 0',minWidth:'0'});
+    const trigger = el('button');
+    trigger.type = 'button';
+    trigger.setAttribute('aria-label', 'Enlarge photograph: ' + (caption || 'Appliance'));
+    Object.assign(trigger.style, {
+        display:'block',width:'100%',margin:'0',padding:'0',overflow:'hidden',
+        background:'#E8E2D8',border:'1px solid #D9D1C2',borderRadius:'12px',
+        color:'#0F2B26',cursor:'zoom-in'
+    });
+    image(trigger, url, caption || 'Appliance photograph');
+    const img = trigger.querySelector('img');
+    if (!img) return;
+    img.decoding = 'async';
+    if (hero || url.startsWith('private:')) img.loading = 'eager';
+    Object.assign(img.style, {
+        width:'100%',maxHeight:hero ? '340px' : '450px',
+        objectFit:hero ? 'cover' : 'contain',borderRadius:'0'
+    });
+    const hint = el('small','Tap to enlarge');
+    Object.assign(hint.style,{padding:'7px',fontSize:'11px',background:'#F4EFE6'});
+    trigger.append(hint);
+    if (url.startsWith('private:')) hint.textContent = 'Loading photograph...';
+    trigger.disabled = true;
+    function loaded() { trigger.disabled = false; hint.textContent = 'Tap to enlarge'; }
+    img.addEventListener('load',loaded);
+    img.addEventListener('error',() => { trigger.disabled = true; hint.textContent = 'Photograph unavailable'; });
+    if (img.complete && img.naturalWidth) loaded();
+    trigger.onclick = () => zoomAppliancePhoto(img, caption, applianceId, trigger);
+    wrap.append(trigger);
+    if (showCaption && caption) {
+        const label = el('figcaption',caption,'muted');
+        label.style.marginTop = '5px';
+        wrap.append(label);
+    }
+    root.append(wrap);
+}
+
+function zoomAppliancePhoto(source, caption, applianceId, trigger) {
+    if (!portal || isExpired(portal) || !source.isConnected || !source.src) return;
+    if (main.querySelector('dialog.appliance-viewer[open]')) return;
+    const generation = mediaGeneration;
+    const dialog = el('dialog', null, 'gallery-viewer appliance-viewer');
+    dialog.setAttribute('aria-label', 'Appliance photograph viewer');
+    const top = el('div', null, 'gallery-viewer-top');
+    const close = el('button','\u00D7');
+    close.type = 'button';
+    close.setAttribute('aria-label','Close photograph viewer');
+    top.append(el('span','Appliance photograph'),close);
+    const stage = el('div',null,'gallery-stage');
+    const enlarged = el('img');
+    enlarged.alt = source.alt;
+    enlarged.referrerPolicy = 'no-referrer';
+    stage.append(enlarged);
+    const note = el('p',caption || '', 'gallery-viewer-caption');
+    dialog.append(top,stage,note);
+    const valid = () => dialog.isConnected && dialog.open && portal && !isExpired(portal)
+        && generation === mediaGeneration && activeApplianceId === applianceId;
+    dialog.addEventListener('close',() => {
+        dialog.remove();
+        if (trigger.isConnected) trigger.focus({preventScroll:true});
+    },{once:true});
+    close.onclick = () => dialog.close();
+    main.append(dialog);
+    dialog.showModal();
+    close.focus();
+    enlarged.src = source.src;
+    enlarged.onerror = async () => {
+        enlarged.onerror = null;
+        if (!valid()) return;
+        const path = source.dataset.mediaPath;
+        if (path) {
+            try {
+                mediaCache.delete('appliance:' + applianceId);
+                const fresh = await resolveMedia(portal,'appliance',applianceId);
+                if (!valid()) return;
+                const url = fresh.urls[path];
+                if (url) { enlarged.src = url; return; }
+            } catch {}
+        }
+        if (valid()) note.textContent = 'Photograph unavailable. Please close and try again.';
+    };
+}
+
+function renderApplianceGuide(a) {
+    document.title = a.name + ' | RSAinn';
+    const back = styledButton('\u2190 Back to appliances', () => go('stay','appliances'), true);
+    back.style.marginTop = '0';
+    main.append(back);
+
+    const guide = el('div');
+    const cover = el('article');
+    Object.assign(cover.style,{padding:'18px',margin:'14px 0'});
+    const heading = el('h1',a.name);
+    heading.id = 'appliance-guide-title';
+    heading.tabIndex = -1;
+    Object.assign(heading.style,{margin:'0 0 8px',fontSize:'30px',overflowWrap:'anywhere'});
+    cover.append(heading);
+    const model = [a.brand,a.model].filter(Boolean).join(' ');
+    if (model && model !== a.name) cover.append(el('small',model,'muted'));
+    if (a.subtitle) cover.append(el('p',a.subtitle));
+    appliancePhoto(cover,a.image_url,a.name,a.id,true);
+    if (a.description) cover.append(el('p',a.description));
+    guide.append(cover);
+
+    const instructions = applianceRows(a.instructions);
+    const groups = [
+        ['control','Know your controls'],
+        ['operation','How to use'],
+        ['do','Do'],
+        ['dont','Do not'],
+        ['reminder','Important reminders']
+    ];
+
+    for (const [type,label] of groups) {
+        const rows = instructions.filter(i => i.instruction_type === type);
+        if (!rows.length) continue;
+        const block = el('section');
+        const title = el('h2',label);
+        Object.assign(title.style,{margin:'24px 0 10px',color:'#0F2B26'});
+        block.append(title);
+        rows.forEach((row,index) => {
+            const card = el('article');
+            card.style.margin = '10px 0';
+            if (type === 'dont' || type === 'reminder') {
+                card.style.borderLeft = '4px solid ' + (type === 'dont' ? '#8C1D18' : '#D4AF37');
+            }
+            const top = el('div');
+            Object.assign(top.style,{display:'flex',alignItems:'center',gap:'10px'});
+            const badge = el('span',type === 'operation' ? String(index+1) :
+                type === 'do' ? '\u2713' : type === 'dont' ? '\u2715' : type === 'reminder' ? '!' : applianceSymbol(row.icon));
+            badge.setAttribute('aria-hidden','true');
+            Object.assign(badge.style,{display:'grid',placeItems:'center',width:'34px',height:'34px',
+                flex:'0 0 34px',borderRadius:'50%',background:type === 'dont' ? '#8C1D18' : '#0F2B26',
+                color:'#F4EFE6',fontWeight:'700'});
+            const labelText = row.title || (type === 'operation' ? 'Step ' + (index+1) : label);
+            const h = el('h3',labelText);
+            if (type === 'operation') h.setAttribute('aria-label','Step ' + (index+1) + ': ' + labelText);
+            Object.assign(h.style,{margin:'0',fontSize:'19px',overflowWrap:'anywhere'});
+            top.append(badge,h);
+            card.append(top);
+            appliancePhoto(card,row.image_url,labelText,a.id);
+            if (row.description) {
+                const wording = el('p',row.description);
+                wording.style.margin = '12px 0 0';
+                card.append(wording);
+            }
+            block.append(card);
+        });
+        guide.append(block);
+    }
+    if (!instructions.length) guide.append(el('p','Instructions will be added soon. Please contact your host for assistance.','muted'));
+
+    const extra = applianceRows(a.images);
+    if (extra.length) {
+        const block = el('article');
+        block.append(el('h2','Additional photographs'));
+        for (const pic of extra) appliancePhoto(block,pic.image_url,pic.caption || a.name,a.id,false,true);
+        guide.append(block);
+    }
+
+    const help = el('article');
+    help.append(el('h2','Need assistance?'), el('p','If you are unsure how to use this appliance, please contact your host.'));
+    contact(help);
+    guide.append(help);
+    guide.append(styledButton('Back to appliances', () => go('stay','appliances'),true));
+    main.append(guide);
+    if (guide.querySelector('img[data-media-path]')) bindMedia(guide,'appliance',a.id);
+}
+
+async function previewAppliances(propertyId) {
+    try {
+        const items = check(await db.from('property_appliances').select('*')
+            .eq('property_id',propertyId).eq('visible',true).order('sort_order').order('name').order('id'));
+        if (!items.length) return [];
+        const ids = items.map(a => a.id);
+        const [steps, photos] = await Promise.all(
+            ['appliance_instructions','appliance_images'].map(t => db.from(t).select('*')
+                .in('appliance_id',ids).eq('visible',true).order('sort_order').order('id').then(check))
+        );
+        return items.map(a => ({
+            id:a.id,name:a.name,brand:a.brand,model:a.model,subtitle:a.subtitle,
+            description:a.description,icon:a.icon,image_url:a.image_url,sort_order:a.sort_order,
+            instructions:steps.filter(i => i.appliance_id === a.id),
+            images:photos.filter(i => i.appliance_id === a.id).map(i => ({
+                id:i.id,image_url:i.storage_path ? 'private:' + i.storage_path : null,
+                caption:i.caption,sort_order:i.sort_order
+            }))
+        }));
+    } catch (e) {
+        console.warn('Appliance guides unavailable in staff preview',e);
+        return null;
+    }
+}
+
+/* =========================================
    STANDARD PORTAL SECTIONS
    ========================================= */
 
@@ -861,7 +1196,12 @@ function section(s) {
         );
     }
 
-    // V9 — policy documents (public static HTML, no guest token).
+    if (s.tab === 'stay' && s.section_key === 'appliances') {
+        renderApplianceMenu(d);
+        return d;
+    }
+
+    // V9 - policy documents (public static HTML, no guest token).
     if (s.tab === 'info' && s.section_key === 'policies') {
         const documents = [
             ['Guest Policies & House Rules', 'house-rules.html'],
@@ -939,7 +1279,8 @@ function section(s) {
 
             [
                 'How do I use the gas braai?',
-                'Please follow the appliance instructions. Never leave the braai unattended and ensure the gas supply is switched off after use.'
+                'Please follow the appliance instructions. Never leave the braai unattended and ensure the gas supply is switched off after use.',
+                'stay', 'appliances'
             ],
 
             [
@@ -2019,6 +2360,7 @@ function go(t, key) {
 
     closeGalleryViewer();
     galleryOpen = false;
+    activeApplianceId = null;
     tab = t;
 
     render();
@@ -2053,9 +2395,22 @@ function render() {
     if (galleryOpen) { renderGallery(); return; }
 
     if (!hasCheckedIn()) {
+        activeApplianceId = null;
         renderArrival();
         return;
     }
+
+    if (activeApplianceId && tab === 'stay' && applianceSectionAvailable()) {
+        const appliance = availableAppliances().find(a => a.id === activeApplianceId);
+        if (appliance) {
+            main.replaceChildren();
+            nav.hidden = false;
+            renderNavigation();
+            renderApplianceGuide(appliance);
+            return;
+        }
+    }
+    activeApplianceId = null;
 
     main.replaceChildren();
     nav.replaceChildren();
@@ -2225,7 +2580,10 @@ async function preview() {
             )
         );
 
-    const hero = check(await db.rpc('get_daily_property_hero', {p_property_id:p.id}));
+    const [hero, appliances] = await Promise.all([
+        db.rpc('get_daily_property_hero', {p_property_id:p.id}).then(check),
+        previewAppliances(p.id)
+    ]);
     return {
         success: true,
         hero,
@@ -2248,7 +2606,8 @@ async function preview() {
 
         sections,
         gallery,
-        attractions
+        attractions,
+        appliances
     };
 }
 
@@ -2261,6 +2620,7 @@ function showExpiredPortal() {
     closeConfirmation();
 
     galleryOpen = false;
+    activeApplianceId = null;
     clearWeather();
     portal = null;
     rawSnapshot = '';
@@ -2391,6 +2751,7 @@ function fail(message) {
     }
 
     galleryOpen = false;
+    activeApplianceId = null;
     clearWeather();
     portal = null;
     rawSnapshot = '';
@@ -2538,10 +2899,18 @@ async function resolveMedia(data, scope, key) {
                 .eq('visible', true).order('sort_order'));
         }
         const cats = {beaches:['beach','beaches'],restaurants:['restaurant','restaurants'],activities:['activity','activities'],attractions:['attraction','attractions'],shopping:['shopping','shop']};
-        const rows = scope === 'hero' ? [data.hero].filter(Boolean) : scope === 'gallery' ? data.gallery : [
+        const appliance = scope === 'appliance'
+            ? applianceRows(data.appliances).find(a => a.id === key) : null;
+        if (scope === 'appliance' && !appliance) throw Error('Appliance unavailable');
+        const rows = scope === 'appliance' ? [appliance, ...applianceRows(appliance.instructions), ...applianceRows(appliance.images)] :
+            scope === 'hero' ? [data.hero].filter(Boolean) : scope === 'gallery' ? data.gallery : [
             ...selected, ...data.attractions.filter(a => (cats[key] || []).includes(String(a.category).toLowerCase()))
         ];
-        const paths = [...new Set(rows.map(r => r.image_url).filter(u => u?.startsWith('private:')).map(u => u.slice(8)).concat(extra.map(r => r.storage_path)))];
+        let paths = [...new Set(rows.map(r => r.image_url).filter(u => u?.startsWith('private:')).map(u => u.slice(8)).concat(extra.map(r => r.storage_path)))];
+        if (scope === 'appliance') {
+            paths = paths.filter(path => typeof path === 'string' && path.startsWith(data.property.id + '/')
+                && !path.includes('..') && !path.includes('\\'));
+        }
         for (let n = 0; n < paths.length; n += 100) {
             const signed = check(await db.storage.from('portal-media').createSignedUrls(paths.slice(n,n+100),120));
             for (const item of signed || []) if (item.path && item.signedUrl && !item.error) urls[item.path] = item.signedUrl;
@@ -2550,7 +2919,9 @@ async function resolveMedia(data, scope, key) {
         const r = await fetch(RSAINN_CONFIG.supabaseUrl + '/functions/v1/portal-media', {
             method: 'POST',
             headers: {'Content-Type':'application/json','apikey':RSAINN_CONFIG.supabaseKey},
-            body: JSON.stringify({token, scope, section_key:key})
+            body: JSON.stringify(scope === 'appliance'
+                ? {token, scope, appliance_id:key}
+                : {token, scope, section_key:key})
         });
         if (!r.ok) throw Error('Media unavailable');
         ({urls, extra} = await r.json());
