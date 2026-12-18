@@ -1764,6 +1764,7 @@ function renderArrival() {
     /* Host and emergency assistance remain available. */
 
     const assistance = el('article', null, 'panel');
+    assistance.id = 'arrival-host-assistance';
 
     assistance.append(
         el('h2', 'Need assistance?')
@@ -2342,6 +2343,447 @@ function showCheckInSuccess(status, issue) {
 }
 
 /* =========================================
+   RSAinn AI GUEST CONCIERGE
+   ========================================= */
+
+let conciergeLauncher = null;
+let conciergeDialog = null;
+let conciergeView = null;
+let conciergeContext = '';
+let conciergeMessages = [];
+let conciergePending = null;
+let conciergeController = null;
+let conciergeEpoch = 0;
+let conciergeHeader = null;
+let conciergeOldPosition = '';
+
+function installConciergeStyles() {
+    if (document.getElementById('rsa-concierge-styles')) return;
+    const style = el('style');
+    style.id = 'rsa-concierge-styles';
+    style.textContent = `
+        header.rsa-concierge-header {padding-inline-end:clamp(105px,31vw,138px)}
+        .rsa-concierge-launch {
+            position:absolute;top:50%;right:12px;transform:translateY(-50%);
+            display:inline-flex;align-items:center;justify-content:center;gap:6px;
+            margin:0;padding:9px 10px;min-height:40px;border:1px solid #D4AF37;
+            border-radius:999px;background:#1E433B;color:#F4EFE6;
+            font:600 12px/1.2 Montserrat,Arial,sans-serif;
+            box-shadow:0 2px 10px #0002;white-space:nowrap;cursor:pointer;z-index:3;
+        }
+        .rsa-concierge-launch .rsa-concierge-spark {font-size:17px;color:#D4AF37;line-height:1}
+        .rsa-concierge-launch.rsa-concierge-fallback {
+            position:fixed;right:12px;left:auto;top:auto;bottom:85px;transform:none
+        }
+        dialog.rsa-concierge-dialog {
+            position:fixed;inset:auto 14px 14px auto;margin:0;
+            width:420px;max-width:calc(100vw - 28px);
+            height:690px;max-height:calc(100vh - 28px);max-height:calc(100dvh - 28px);
+            padding:0;border:1px solid #D4AF37;border-radius:20px;
+            background:#F4EFE6;color:#0F2B26;overflow:hidden;
+            box-shadow:0 16px 60px #0004;
+            font:15px/1.6 Montserrat,Arial,sans-serif;box-sizing:border-box;
+        }
+        dialog.rsa-concierge-dialog[open]{display:flex;flex-direction:column}
+        dialog.rsa-concierge-dialog::backdrop{background:#04120e91}
+        .rsa-concierge-top {
+            flex-shrink:0;display:flex;justify-content:space-between;align-items:center;gap:10px;
+            padding:17px 14px;background:#0F2B26;color:#F4EFE6;
+            border-bottom:2px solid #D4AF37;
+        }
+        .rsa-concierge-name {display:flex;gap:9px;align-items:center;min-width:0}
+        .rsa-concierge-mark {
+            display:grid;place-items:center;width:36px;height:36px;flex:0 0 36px;
+            border:1px solid #D4AF37;border-radius:50%;color:#D4AF37;font-size:24px
+        }
+        .rsa-concierge-title {font:600 20px/1.2 'Playfair Display',Georgia,serif;color:#D4AF37;margin:0}
+        .rsa-concierge-top small {font-size:10px;color:#F4EFE6;line-height:1.4;margin-top:4px}
+        .rsa-concierge-top .rsa-concierge-close {
+            display:grid;place-items:center;flex:0 0 42px;height:42px;margin:0;padding:0;
+            border-radius:50%;border:1px solid #48635B;background:#ffffff0d;color:#fff;font-size:27px
+        }
+        .rsa-concierge-log {
+            flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;
+            display:flex;flex-direction:column;gap:12px;padding:16px;scrollbar-width:thin
+        }
+        .rsa-concierge-bubble {
+            align-self:flex-start;max-width:100%;padding:12px 14px;margin:0;
+            border-radius:14px 14px 14px 4px;border:1px solid #E3DCCE;
+            background:#fff;color:#0F2B26;overflow-wrap:anywhere;white-space:pre-wrap;
+            font-size:14px;line-height:1.6;
+        }
+        .rsa-concierge-bubble.rsa-concierge-user {
+            align-self:flex-end;max-width:86%;background:#1E433B;color:#fff;
+            border:0;border-radius:14px 14px 4px 14px
+        }
+        .rsa-concierge-prompts,.rsa-concierge-links {display:flex;flex-wrap:wrap;gap:7px}
+        .rsa-concierge-prompts button,.rsa-concierge-links button {
+            background:#F4EFE6;color:#0F2B26;border:1px solid #B7A678;
+            padding:8px 10px;margin:0;border-radius:10px;text-align:left;
+            font:600 12px/1.4 Montserrat,Arial,sans-serif;white-space:normal;min-height:38px
+        }
+        .rsa-concierge-links button {background:#fff;color:#1E433B}
+        .rsa-concierge-status {font-size:12px;color:#53665E;margin:0}
+        .rsa-concierge-footer {
+            display:flex;flex-direction:column;gap:7px;flex-shrink:0;
+            padding:12px 14px max(12px,env(safe-area-inset-bottom));
+            background:#fff;border-top:1px solid #DDD6C9
+        }
+        .rsa-concierge-form {display:flex;align-items:flex-end;gap:8px;margin:0}
+        .rsa-concierge-input {
+            flex:1;min-width:0;resize:none;color:#0F2B26;background:#F4EFE6;
+            padding:11px;border:1px solid #C9C1B1;border-radius:12px;min-height:52px;max-height:105px;
+            box-sizing:border-box;font:400 16px/1.4 Montserrat,Arial,sans-serif
+        }
+        .rsa-concierge-send {
+            flex-shrink:0;background:#0F2B26;color:#D4AF37;border:1px solid #D4AF37;
+            border-radius:12px;min-height:52px;padding:10px 14px;margin:0;font-weight:600;
+        }
+        .rsa-concierge-send:disabled,.rsa-concierge-prompts button:disabled,.rsa-concierge-tools button:disabled{opacity:.54;cursor:not-allowed}
+        .rsa-concierge-tools {display:flex;align-items:center;justify-content:space-between;gap:8px}
+        .rsa-concierge-tools button {
+            background:transparent;color:#1E433B;min-height:34px;padding:4px 0;margin:0;
+            text-decoration:underline;border:0;border-radius:0;font:600 11px/1.4 Montserrat,Arial,sans-serif
+        }
+        .rsa-concierge-disclaimer {font-size:10px;line-height:1.45;text-align:left;color:#53665E;margin:0}
+        @media(max-width:480px) {
+            dialog.rsa-concierge-dialog {
+                inset:auto 0 0 0;width:100%;max-width:100%;height:84vh;height:84dvh;
+                max-height:100dvh;border-radius:20px 20px 0 0;
+            }
+            .rsa-concierge-top {padding:13px 12px}
+            .rsa-concierge-log {padding:13px}
+            .rsa-concierge-title {font-size:18px}
+        }
+        @media(max-width:360px) {
+            .rsa-concierge-launch {right:8px;padding:8px;font-size:11px;gap:4px}
+            .rsa-concierge-launch .rsa-concierge-spark {font-size:15px}
+        }
+        @media(max-height:450px) {
+            dialog.rsa-concierge-dialog {height:95dvh;max-height:95dvh}
+            .rsa-concierge-top {padding:8px 12px}
+            .rsa-concierge-footer {gap:3px;padding:6px 10px}
+        }
+    `;
+    document.head.append(style);
+}
+
+function removeConciergeLauncher() {
+    if (conciergeLauncher) conciergeLauncher.remove();
+    conciergeLauncher = null;
+    if (conciergeHeader) {
+        conciergeHeader.classList.remove('rsa-concierge-header');
+        conciergeHeader.style.position = conciergeOldPosition;
+    }
+    conciergeHeader = null;
+    conciergeOldPosition = '';
+}
+
+function closeConciergeDialog() {
+    const d = conciergeDialog;
+    conciergeDialog = null;
+    conciergeView = null;
+    if (d) {
+        if (d.open) d.close();
+        d.remove();
+    }
+}
+
+function clearConcierge(hideLauncher = false) {
+    conciergeEpoch++;
+    if (conciergeController) conciergeController.abort();
+    conciergeController = null;
+    conciergePending = null;
+    conciergeMessages = [];
+    conciergeContext = '';
+    closeConciergeDialog();
+    if (hideLauncher) removeConciergeLauncher();
+}
+
+function syncConcierge() {
+    if (!portal || isExpired(portal)) {clearConcierge(true);return;}
+    installConciergeStyles();
+    const context = (owner ? 'owner:' : 'guest:') + portal.property.slug + ':' + String(hasCheckedIn());
+    if (context !== conciergeContext) {
+        clearConcierge(false);
+        conciergeContext = context;
+    }
+    if (conciergeLauncher?.isConnected) return;
+    const button = el('button',null,'rsa-concierge-launch');
+    button.id = 'rsa-concierge-launch';
+    button.type = 'button';
+    button.setAttribute('aria-haspopup','dialog');
+    button.setAttribute('aria-label','Open RSAinn AI Guest Concierge');
+    const spark = el('span','\u2726','rsa-concierge-spark');
+    spark.setAttribute('aria-hidden','true');
+    button.append(spark,el('span','AI Concierge'));
+    button.onclick = openConcierge;
+    const header = document.querySelector('header');
+    if (header) {
+        conciergeHeader = header;
+        conciergeOldPosition = header.style.position;
+        if (getComputedStyle(header).position === 'static') header.style.position = 'relative';
+        header.classList.add('rsa-concierge-header');
+        header.append(button);
+    } else {
+        button.classList.add('rsa-concierge-fallback');
+        document.body.append(button);
+    }
+    conciergeLauncher = button;
+}
+
+function conciergeRouteValid(route) {
+    if (!route || !portal || isExpired(portal) || typeof route.key !== 'string'
+        || typeof route.tab !== 'string' || !['home','stay','info','explore'].includes(route.tab)) return false;
+    const found = portal.sections.some(s => s.tab === route.tab && s.section_key === route.key && s.visible !== false);
+    if (!found) return false;
+    if (!hasCheckedIn() && !arrivalKeys.includes(route.key) && !['contact','emergency','emergency-info','emergency-information'].includes(route.key)) return false;
+    if (route.appliance_id != null) {
+        return hasCheckedIn() && route.tab === 'stay' && route.key === 'appliances'
+            && availableAppliances().some(a => a.id === route.appliance_id);
+    }
+    return true;
+}
+
+function openConciergeDestination(route) {
+    if (!conciergeRouteValid(route)) return;
+    closeConciergeDialog();
+    if (route.appliance_id) {
+        openAppliance(route.appliance_id);
+        return;
+    }
+    if (!hasCheckedIn()) {
+        if (arrivalKeys.includes(route.key)) startArrival();
+        const target = document.getElementById(route.key === 'contact'
+            ? 'arrival-host-assistance' : 'section-' + route.key);
+        if (target) {
+            if (target.tagName === 'DETAILS') target.open = true;
+            target.scrollIntoView({behavior:'smooth',block:'start'});
+        }
+        return;
+    }
+    go(route.tab,route.key);
+}
+
+function conciergeHostHelp() {
+    if (!portal || isExpired(portal)) return;
+    closeConciergeDialog();
+    if (!hasCheckedIn()) {
+        document.getElementById('arrival-host-assistance')?.scrollIntoView({behavior:'smooth',block:'start'});
+        return;
+    }
+    const s = portal.sections.find(s => s.section_key === 'contact');
+    if (s) go(s.tab,s.section_key);
+    else {
+        const p = phone(portal.host?.phone);
+        if (/^\+[0-9]{7,15}$/.test(p)) {
+            const a = link('Contact host','https://wa.me/' + p.slice(1));
+            if (a) {document.body.append(a);a.click();a.remove();}
+        } else if (portal.host?.email) {
+            const a = link('Email host','mailto:' + portal.host.email);
+            if (a) {document.body.append(a);a.click();a.remove();}
+        } else {
+            go('info');
+            main.append(el('p','Host contact details are temporarily unavailable. Please visit rsainn.co.za.'));
+        }
+    }
+}
+
+function paintConcierge() {
+    if (!conciergeView || !conciergeDialog?.isConnected) return;
+    const {log,input,send,clear} = conciergeView;
+    log.replaceChildren();
+    const welcome = el('p',
+        'Welcome to RSAinn! I can help with questions about your stay. How can I assist you?',
+        'rsa-concierge-bubble');
+    log.append(welcome);
+    if (!conciergeMessages.length) {
+        const prompts = el('div',null,'rsa-concierge-prompts');
+        const questions = hasCheckedIn()
+            ? ['How do I use the braai?','How do I connect to Wi-Fi?','What can we do nearby?','What time is check-out?']
+            : ['How do I collect my keys?','What time is check-in?','Where should I park?','How do I contact my host?'];
+        for (const question of questions) {
+            const b = el('button',question);
+            b.type = 'button';
+            b.disabled = !!conciergePending;
+            b.onclick = () => sendConciergeMessage(question);
+            prompts.append(b);
+        }
+        log.append(prompts);
+    }
+    for (const entry of conciergeMessages) {
+        const bubble = el('p',entry.text,'rsa-concierge-bubble' +
+            (entry.role === 'user' ? ' rsa-concierge-user' : ''));
+        bubble.setAttribute('aria-label',entry.role === 'user' ? 'Your message' : 'Concierge');
+        log.append(bubble);
+        const routes = (entry.links || []).filter(conciergeRouteValid);
+        if (routes.length) {
+            const actions = el('div',null,'rsa-concierge-links');
+            for (const route of routes.slice(0,3)) {
+                const b = el('button',String(route.label || 'View information').slice(0,100) + ' \u203A');
+                b.type = 'button';
+                b.onclick = () => openConciergeDestination(route);
+                actions.append(b);
+            }
+            log.append(actions);
+        }
+    }
+    if (conciergePending) {
+        const status = el('p','The concierge is checking your question...','rsa-concierge-status');
+        status.setAttribute('role','status');
+        log.append(status);
+    }
+    send.disabled = !!conciergePending || !input.value.trim();
+    clear.disabled = !!conciergePending;
+    log.scrollTop = log.scrollHeight;
+}
+
+function openConcierge() {
+    if (!portal || isExpired(portal)) return;
+    if (confirmationDialog?.isConnected || galleryViewer || main.querySelector('dialog[open]')) return;
+    syncConcierge();
+    if (conciergeDialog?.open) return;
+    const d = el('dialog',null,'rsa-concierge-dialog');
+    d.id = 'rsa-concierge-dialog';
+    d.setAttribute('aria-labelledby','rsa-concierge-heading');
+    const top = el('div',null,'rsa-concierge-top');
+    const brand = el('div',null,'rsa-concierge-name');
+    const mark = el('span','\u2726','rsa-concierge-mark');
+    mark.setAttribute('aria-hidden','true');
+    const words = el('div');
+    const name = el('h2','RSAinn Concierge','rsa-concierge-title');
+    name.id = 'rsa-concierge-heading';
+    words.append(name,el('small','YOUR AI GUEST ASSISTANT'));
+    brand.append(mark,words);
+    const close = el('button','\u00d7','rsa-concierge-close');
+    close.type = 'button';
+    close.setAttribute('aria-label','Close concierge');
+    close.onclick = () => d.close();
+    top.append(brand,close);
+    const log = el('div',null,'rsa-concierge-log');
+    log.setAttribute('role','log');
+    log.setAttribute('aria-live','polite');
+    const foot = el('div',null,'rsa-concierge-footer');
+    const form = el('form',null,'rsa-concierge-form');
+    const input = el('textarea',null,'rsa-concierge-input');
+    input.placeholder = 'Ask about your stay...';
+    input.setAttribute('aria-label','Your question');
+    input.rows = 2;
+    input.maxLength = 1000;
+    input.autocomplete = 'off';
+    const send = el('button','Send','rsa-concierge-send');
+    send.type = 'submit';
+    send.disabled = true;
+    form.append(input,send);
+    form.onsubmit = e => {
+        e.preventDefault();
+        const value = input.value.trim();
+        if (!value || conciergePending) return;
+        input.value = '';
+        sendConciergeMessage(value);
+    };
+    input.addEventListener('input',() => {send.disabled = !!conciergePending || !input.value.trim();});
+    input.addEventListener('keydown',e => {
+        if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+            e.preventDefault();
+            if (!send.disabled) form.requestSubmit();
+        }
+    });
+    const tools = el('div',null,'rsa-concierge-tools');
+    const clear = el('button','New chat');
+    clear.type = 'button';
+    clear.onclick = () => {
+        if (conciergePending) return;
+        conciergeMessages = [];
+        input.value = '';
+        paintConcierge();
+    };
+    const host = el('button','Contact host');
+    host.type = 'button';
+    host.onclick = conciergeHostHelp;
+    tools.append(clear,host);
+    foot.append(form,tools,el('small',
+        'AI may make mistakes. For urgent help, contact your host or emergency services. Please do not enter passwords or personal details.',
+        'rsa-concierge-disclaimer'));
+    d.append(top,log,foot);
+    d.addEventListener('close',() => {
+        const dismissed = conciergeDialog === d;
+        if (dismissed) {
+            conciergeDialog = null;
+            conciergeView = null;
+        }
+        d.remove();
+        if (dismissed && conciergeLauncher?.isConnected) conciergeLauncher.focus({preventScroll:true});
+    },{once:true});
+    document.body.append(d);
+    conciergeDialog = d;
+    conciergeView = {log,input,send,clear};
+    d.showModal();
+    paintConcierge();
+    close.focus({preventScroll:true});
+}
+
+async function sendConciergeMessage(value) {
+    if (!portal || isExpired(portal) || conciergePending) return;
+    const message = String(value || '').trim().slice(0,1000);
+    if (!message) return;
+    const history = conciergeMessages
+        .filter(m => m.sendable !== false)
+        .slice(-4)
+        .map(m => ({role:m.role,text:m.text.slice(0,500)}));
+    conciergeMessages.push({role:'user',text:message,links:[]});
+    // Keep only a short in-memory transcript; no localStorage or database writes.
+    if (conciergeMessages.length > 50) conciergeMessages.splice(0,conciergeMessages.length - 50);
+    const epoch = conciergeEpoch;
+    const context = conciergeContext;
+    const controller = new AbortController();
+    conciergeController = controller;
+    conciergePending = true;
+    const valid = () => epoch === conciergeEpoch && context === conciergeContext && portal && !isExpired(portal);
+    const timer = setTimeout(() => controller.abort(),32000);
+    paintConcierge();
+    try {
+        const headers = {'Content-Type':'application/json',apikey:RSAINN_CONFIG.supabaseKey};
+        let body = {token,message,history};
+        if (owner) {
+            const session = check(await db.auth.getSession()).session;
+            if (!session?.access_token) throw Error('Staff session unavailable');
+            if (!valid()) return;
+            headers.Authorization = 'Bearer ' + session.access_token;
+            body = {preview:true,property_slug:portal.property.slug,message,history};
+        }
+        if (!valid()) return;
+        const response = await fetch(RSAINN_CONFIG.supabaseUrl + '/functions/v1/portal-concierge',{
+            method:'POST',headers,body:JSON.stringify(body),signal:controller.signal,cache:'no-store'
+        });
+        const result = await response.json();
+        if (!valid()) return;
+        if (response.status === 403) {
+            conciergeMessages.push({role:'assistant',text:'This guest portal may have expired. Please refresh or contact your host.',links:[],sendable:false});
+            void load();
+        } else if (!response.ok || !result?.success || typeof result.answer !== 'string') {
+            conciergeMessages.push({role:'assistant',text:typeof result?.message === 'string'
+                ? result.message.slice(0,1000) : 'The concierge is temporarily unavailable. Please contact your host.',
+                links:[],sendable:false});
+        } else {
+            conciergeMessages.push({role:'assistant',text:result.answer.slice(0,2400),
+                links:Array.isArray(result.links) ? result.links.filter(conciergeRouteValid).slice(0,3) : []});
+        }
+    } catch {
+        if (valid()) conciergeMessages.push({role:'assistant',
+            text:'I could not connect right now. Please try again or contact your host.',links:[],sendable:false});
+    } finally {
+        clearTimeout(timer);
+        if (valid()) {
+            conciergePending = null;
+            conciergeController = null;
+            paintConcierge();
+        }
+    }
+}
+
+
+/* =========================================
    PORTAL NAVIGATION
    ========================================= */
 
@@ -2391,6 +2833,7 @@ function render() {
         return;
     }
 
+    syncConcierge();
     document.title = 'Guest Portal | RSAinn';
     if (galleryOpen) { renderGallery(); return; }
 
@@ -2616,6 +3059,7 @@ async function preview() {
    ========================================= */
 
 function showExpiredPortal() {
+    clearConcierge(true);
     closeGalleryViewer();
     closeConfirmation();
 
@@ -2739,6 +3183,7 @@ function showExpiredPortal() {
    ========================================= */
 
 function fail(message) {
+    clearConcierge(true);
     closeGalleryViewer();
     closeConfirmation();
 
