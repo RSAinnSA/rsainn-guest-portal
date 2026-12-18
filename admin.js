@@ -10,6 +10,7 @@ let editing = null;
 let staffReady = false;
 let refreshing = false;
 let saving = false;
+let archiving = false;
 
 const form = $('stayForm');
 
@@ -92,6 +93,7 @@ function live(s) {
 
     return !!(
         l?.active &&
+        !s.archived_at &&
         s.status === 'active' &&
         p.active &&
         Date.now() < Date.parse(
@@ -492,7 +494,7 @@ ${s.host_name_override || property(s).host_name || 'RSAinn'} Team`;
    ========================================= */
 
 async function refresh() {
-    if (refreshing) return;
+    if (refreshing || archiving) return;
 
     refreshing = true;
 
@@ -503,13 +505,14 @@ async function refresh() {
                 .select(
                     '*,guest_links(token,active,expires_at_override)'
                 )
+                .is('archived_at', null)
                 .order(
                     'check_in_date',
                     { ascending: false }
                 )
         );
 
-        stays = records;
+        stays = records.filter(s => !s.archived_at);
 
         render();
 
@@ -532,6 +535,7 @@ function render() {
     renderArrivalSummary();
 
     for (const s of stays) {
+        if (s.archived_at) continue;
         const matchesSearch =
             `${s.first_name} ${s.surname} ${s.contact_number}`
                 .toLowerCase()
@@ -680,6 +684,18 @@ function render() {
             );
         }
 
+        const deleteButton = button(
+            'Delete',
+            () => archiveGuestPortal(s)
+        );
+        deleteButton.title = 'Permanently disable the guest links and archive this portal';
+        Object.assign(deleteButton.style, {
+            background: '#8C1D18',
+            color: '#FFFFFF',
+            border: '1px solid #8C1D18'
+        });
+        bar.append(deleteButton);
+
         r.append(bar);
 
         root.append(r);
@@ -692,6 +708,56 @@ function render() {
                 'No matching guest records.'
             )
         );
+    }
+}
+
+/* =========================================
+   ARCHIVE GUEST PORTAL AND REVOKE LINKS
+   ========================================= */
+
+async function archiveGuestPortal(s) {
+    if (!staffReady) throw Error('Staff access required.');
+    if (archiving || refreshing || saving) {
+        notice('Please wait for the current operation to finish.');
+        return;
+    }
+
+    const name = [s.first_name, s.surname].filter(Boolean).join(' ');
+    const confirmed = window.confirm(
+        'Delete this guest portal for ' + name + '?\n\n' +
+        (property(s).name || 'Guest accommodation') + ' · ' +
+        s.check_in_date + ' to ' + s.check_out_date + '\n\n' +
+        'All guest links for this stay will stop working and the record will be removed from the dashboard. ' +
+        'An archived record will be retained. This does not cancel or modify any external booking.'
+    );
+    if (!confirmed) return;
+
+    archiving = true;
+    try {
+        const result = checked(await db.rpc('archive_guest_portal', {
+            p_stay_id: s.id
+        }));
+        if (!result?.success) {
+            throw Error(result?.message || 'Guest portal could not be deleted.');
+        }
+
+        // Remove the record immediately, even if the following refresh fails.
+        stays = stays.filter(record => record.id !== s.id);
+        if (editing === s.id) {
+            editing = null;
+            form.reset();
+            $('editor').hidden = true;
+        }
+        render();
+        notice('Guest portal deleted from the dashboard. All links revoked.');
+    } finally {
+        archiving = false;
+    }
+
+    try {
+        await refresh();
+    } catch {
+        notice('Guest portal archived and all links revoked. Refresh the dashboard to update other records.');
     }
 }
 
@@ -728,6 +794,10 @@ function setupArrivalFilters() {
    ========================================= */
 
 function edit(s = null) {
+    if (archiving || s?.archived_at) {
+        notice('This guest portal is not available to edit right now.');
+        return;
+    }
     editing = s?.id || null;
 
     form.reset();
@@ -762,6 +832,7 @@ function edit(s = null) {
 }
 
 form.onsubmit = action(async () => {
+    if (archiving) { notice('Please wait for the current operation to finish.'); return; }
     const save = $('saveStay');
 
     save.disabled = true;
@@ -819,6 +890,7 @@ form.onsubmit = action(async () => {
                 .from('guest_stays')
                 .update(v)
                 .eq('id', editing)
+                .is('archived_at', null)
                 .select('id')
                 .single()
 
@@ -957,6 +1029,7 @@ async function backgroundRefresh() {
         !staffReady ||
         refreshing ||
         saving ||
+        archiving ||
         document.hidden ||
         !$('editor').hidden
     ) return;
