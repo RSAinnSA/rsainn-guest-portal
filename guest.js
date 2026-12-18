@@ -3990,6 +3990,7 @@ async function submitCheckIn(
     }
 
     confirming = true;
+    let confirmationSaved = false;
 
     const buttons = [
         ...dialog.querySelectorAll('button')
@@ -4030,6 +4031,11 @@ async function submitCheckIn(
                 return;
             }
 
+            if (message === 'Check-in is not available until your scheduled arrival time.') {
+                feedback.textContent = message + ' If you have arranged early arrival, please contact your host.';
+                return;
+            }
+
             throw Error(message);
         }
 
@@ -4038,7 +4044,7 @@ async function submitCheckIn(
             isExpired(portal)
         ) {
             closeConfirmation();
-            await load();
+            if (isExpired(portal)) showExpiredPortal();
             return;
         }
 
@@ -4053,14 +4059,37 @@ async function submitCheckIn(
             );
         }
 
-        portal.guest.check_in_status =
-            result.check_in_status;
+        confirmationSaved = true;
+        feedback.textContent = 'Check-in confirmed. Preparing your full guest portal...';
 
-        portal.guest.check_in_confirmed_at =
-            result.check_in_confirmed_at;
+        // Pre-arrival responses intentionally exclude restricted stay content.
+        // Fetch the newly authorized server response before unlocking navigation.
+        const data = check(await db.rpc('get_guest_portal', { p_token: token }));
+        if (!data?.success) {
+            if (['Your guest portal has expired.', 'This guest link is unavailable.'].includes(data?.message)) {
+                closeConfirmation();
+                fail(data.message);
+                return;
+            }
+            throw Error('Unable to load confirmed guest portal.');
+        }
+        if (isExpired(data)) {
+            showExpiredPortal();
+            return;
+        }
+        if (!['confirmed', 'issue_reported'].includes(data.guest?.check_in_status)) {
+            throw Error('The server has not returned the confirmed guest portal.');
+        }
+        if (!portal || isExpired(portal)) return;
 
-        rawSnapshot = JSON.stringify(portal);
+        if (portal.property.slug !== data.property.slug) clearWeather();
+        portal = data;
+        rawSnapshot = JSON.stringify(data);
+        mediaGeneration++;
+        mediaCache.clear();
         arrivalStarted = false;
+        galleryOpen = false;
+        activeApplianceId = null;
         tab = 'home';
 
         closeConfirmation();
@@ -4071,7 +4100,7 @@ async function submitCheckIn(
         savePortalView();
 
         showCheckInSuccess(
-            result.check_in_status,
+            data.guest.check_in_status,
             result.already_confirmed ? null : issue
         );
 
@@ -4083,7 +4112,9 @@ async function submitCheckIn(
 
         if (feedback.isConnected) {
             feedback.textContent =
-                'Your confirmation could not be saved. Please try again or contact your host.';
+                confirmationSaved
+                    ? 'Your check-in was saved. Reconnecting to your full portal. If it does not open shortly, refresh this page.'
+                    : 'Your confirmation could not be saved. Please try again or contact your host.';
         }
 
     } finally {
@@ -4091,6 +4122,9 @@ async function submitCheckIn(
 
         for (const b of buttons) {
             b.disabled = false;
+        }
+        if (confirmationSaved && portal && !hasCheckedIn() && !isExpired(portal)) {
+            void load();
         }
     }
 }
