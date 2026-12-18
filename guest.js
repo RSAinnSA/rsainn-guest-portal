@@ -343,7 +343,7 @@ function getStayStatus() {
         return {
             stage: 'departure',
             icon: '\u2713',
-            text: hasCheckedIn() ? 'Check-out today \u00b7 Confirm departure \u203a' : 'Departure day \u00b7 Contact your host if needed'
+            text: hasCheckedIn() ? 'Check-out today \u00b7 View instructions \u203a' : 'Departure day \u00b7 Contact your host if needed'
         };
     }
 
@@ -445,7 +445,6 @@ function appendStayStatus(root) {
 
         if (status?.stage === 'departure' && hasCheckedIn()) {
             go('stay', 'check-out');
-            showCheckOutConfirmation();
         }
 
         if (status?.stage === 'ready') {
@@ -522,7 +521,9 @@ function appendWeatherCredit() {
 }
 function galleryPanel() {
     const s = portal.sections.find(s => s.tab === 'home' && s.section_key === 'gallery');
-    return styledButton(s?.title || 'Property Gallery', () => { galleryOpen = true; render(); window.scrollTo(0,0); });
+    return styledButton(s?.title || 'Property Gallery', () => navigatePortalView(() => {
+        galleryOpen = true; activeApplianceId = null;
+    }));
 }
 let galleryViewer = null;
 function closeGalleryViewer() {
@@ -564,7 +565,7 @@ function renderGallery() {
     const heading = el('div', null, 'gallery-heading');
     const back = el('button', '\u2190', 'gallery-back');
     back.type = 'button'; back.setAttribute('aria-label', 'Back to welcome');
-    back.onclick = () => { galleryOpen = false; render(); window.scrollTo(0,0); };
+    back.onclick = () => navigatePortalView(() => { galleryOpen = false; tab = 'home'; });
     heading.append(back, el('h1', 'Gallery'));
     main.append(heading);
     const status = el('p', 'Loading photographs\u2026', 'muted');
@@ -850,13 +851,11 @@ function openAppliance(id) {
     if (!portal || !hasCheckedIn() || !applianceSectionAvailable()) return;
     if (isExpired(portal)) { showExpiredPortal(); return; }
     if (!availableAppliances().some(a => a.id === id)) return;
-    closeGalleryViewer();
-    galleryOpen = false;
-    activeApplianceId = id;
-    tab = 'stay';
-    render();
-    window.scrollTo(0, 0);
-    main.querySelector('#appliance-guide-title')?.focus({preventScroll:true});
+    navigatePortalView(() => {
+        galleryOpen = false;
+        activeApplianceId = id;
+        tab = 'stay';
+    },null,true);
 }
 
 function renderApplianceMenu(root) {
@@ -2893,12 +2892,155 @@ module.exports = QRCode;
     return {QRCode: require('./index'), errorLevel: require('./QRErrorCorrectLevel')};
 }
 
+/* =========================================
+   CHECK-OUT INSTRUCTIONS AND DEPARTURE
+   ========================================= */
+
+function checkoutTime() {
+    const value = String(portal?.guest?.check_out_time || portal?.property?.check_out_time || '');
+    return /^([01][0-9]|2[0-3]):[0-5][0-9]/.test(value) ? value.slice(0,5) : '10:00';
+}
+
+function driftsands108() {
+    const p = portal?.property;
+    return p?.slug === 'driftsands-108' || p?.id === 'db56dddb-3fb2-40ad-91d2-949e6c8b9024';
+}
+
+function checkoutKeyInstructions(s) {
+    const content = String(s?.content || '').trim();
+    if (content) return content;
+    if (driftsands108()) return 'The key drop safe is mounted against the wall across from the stairs to Unit 108, close to the fence line and main entrance gate. It is to the right of the front entrance gate. Place the keys in the drop safe and close the lid securely.';
+    return 'Please return your keys according to the instructions provided by your host. If you are unsure where to leave them, contact your host before departing.';
+}
+
+function installCheckoutStyles() {
+    if (document.getElementById('rsa-checkout-styles')) return;
+    const style = el('style');
+    style.id = 'rsa-checkout-styles';
+    style.textContent = `
+        .rsa-checkout {margin:16px 0 0;display:grid;gap:14px}
+        .rsa-checkout h2,.rsa-checkout h3 {margin:0 0 10px;line-height:1.3}
+        .rsa-checkout p {margin:8px 0;line-height:1.65}
+        .rsa-checkout-banner {
+            color-scheme:dark;background:linear-gradient(140deg,#1e433b,#0f2b26);
+            color:#f4efe6;padding:20px;border-radius:14px;border:1px solid #d4af3780;
+        }
+        .rsa-checkout-banner small {color:#e7ca80;font-size:11px;letter-spacing:1.5px;text-transform:uppercase;font-weight:600}
+        .rsa-checkout-time {display:block;font:600 clamp(33px,9vw,44px)/1.25 'Playfair Display',Georgia,serif;color:#fff;margin:4px 0}
+        .rsa-checkout-banner p {color:#f4efe6;margin:4px 0 0;font-size:13px}
+        .rsa-checkout-panel {padding:16px;border:1px solid #d4af3755;border-radius:14px}
+        .rsa-checkout-list {list-style:none;margin:0;padding:0;display:grid;gap:10px}
+        .rsa-checkout-list li {display:flex;align-items:flex-start;gap:12px;line-height:1.6}
+        .rsa-checkout-list li span:first-child {display:grid;place-items:center;flex:0 0 26px;height:26px;background:#0f2b26;color:#e7ca80;border:1px solid #d4af37;border-radius:50%;font-weight:600}
+        .rsa-checkout img {display:block;margin:12px auto 0;width:100%;height:auto;border-radius:11px}
+        .rsa-checkout .rsa-checkout-copy {font-size:14px}
+        .rsa-checkout .rsa-checkout-action {background:#0f2b26;color:#f4efe6;border:1px solid #d4af3780;text-align:center}
+        .rsa-checkout-action h3 {color:#f4efe6}
+        .rsa-checkout-action p {color:#f4efe6;font-size:13px}
+        .rsa-checkout-action #rsa-confirm-departure {background:#d4af37;color:#0f2b26;border:1px solid #d4af37;margin:10px 0 0}
+        .rsa-checkout [hidden] {display:none!important}
+    `;
+    document.head.append(style);
+}
+
+function updateCheckoutAvailability() {
+    const action = document.getElementById('rsa-checkout-departure');
+    if (!action || !portal || !hasCheckedIn() || isExpired(portal)) return;
+    const button = document.getElementById('rsa-confirm-departure');
+    const status = document.getElementById('rsa-checkout-status');
+    if (!button || !status) return;
+    const confirmed = portal.guest.check_out_status === 'confirmed';
+    const allowed = !owner && !confirmed && getStayStatus()?.stage === 'departure';
+    button.hidden = !allowed && !owner;
+    button.disabled = !allowed;
+    button.style.opacity = allowed ? '1' : '.6';
+    const message = confirmed
+        ? '\u2713 Your departure has been confirmed. Thank you for staying!'
+        : owner
+        ? 'Staff preview only. Guests can confirm departure on their scheduled check-out date.'
+        : allowed
+        ? 'Once you have vacated the apartment and returned the keys, please confirm your departure below.'
+        : 'Departure confirmation opens on ' + date(portal.guest.check_out_date) + '. You can view these instructions at any time during your stay.';
+    if (status.textContent !== message) status.textContent = message;
+}
+
+function renderCheckoutSection(root, s) {
+    if (!hasCheckedIn() || isExpired(portal)) return;
+    installCheckoutStyles();
+    const view = el('div', null, 'rsa-checkout');
+    const banner = el('div', null, 'rsa-checkout-banner');
+    banner.append(el('small', 'Scheduled check-out'), el('strong', checkoutTime(), 'rsa-checkout-time'));
+    if (portal.guest.check_out_date) banner.append(el('p', date(portal.guest.check_out_date)));
+    view.append(banner);
+
+    const checklist = el('div', null, 'rsa-checkout-panel');
+    checklist.append(el('h3', 'Before you leave'));
+    const list = el('ul', null, 'rsa-checkout-list');
+    for (const instruction of [
+        'Switch off all lights and electrical appliances.',
+        'Close and lock all windows and doors.',
+        'Return the keys as instructed below.'
+    ]) {
+        const row = el('li');
+        const mark = el('span', '\u2713');
+        mark.setAttribute('aria-hidden','true');
+        row.append(mark,el('span',instruction));
+        list.append(row);
+    }
+    checklist.append(list);
+    view.append(checklist);
+
+    const drop = el('div',null,'rsa-checkout-panel');
+    drop.append(el('h3','Key drop-off'),el('p',checkoutKeyInstructions(s),'rsa-checkout-copy'));
+    if (s.image_url) image(drop,s.image_url,'Key drop-off location and instructions');
+    const photoAnchor = el('div');
+    drop.append(photoAnchor);
+    bindMedia(root,'section',s.section_key,photoAnchor);
+    if (s.action_url) addLink(drop,s.action_label || 'Open key drop information',s.action_url);
+    view.append(drop);
+
+    const assistance = el('div',null,'rsa-checkout-panel');
+    assistance.append(el('h3','Let us know'),
+        el('p','Should you notice anything that requires our attention before you leave, please let us know.'));
+    const hostSection = portal.sections.find(x => x.section_key === 'contact' && x.visible !== false);
+    if (hostSection) assistance.append(styledButton('Contact your host', () => go(hostSection.tab,hostSection.section_key), true));
+    else contact(assistance);
+    view.append(assistance);
+
+    const action = el('div',null,'rsa-checkout-panel rsa-checkout-action');
+    action.id = 'rsa-checkout-departure';
+    const status = el('p');
+    status.id = 'rsa-checkout-status';
+    status.setAttribute('role','status');
+    const button = styledButton('Confirm your departure',showCheckOutConfirmation);
+    button.id = 'rsa-confirm-departure';
+    button.hidden = true;
+    button.disabled = true;
+    action.append(el('h3','Confirm departure'), status, button);
+    view.append(action);
+
+    const farewell = el('div',null,'rsa-checkout-panel');
+    farewell.append(el('h3','Thank you for staying with RSAinn'),
+        el('p','We truly appreciate your support and hope to welcome you back again soon. We wish you a safe journey home.'));
+    view.append(farewell);
+    root.append(view);
+    // The section is attached to main immediately after it is built.
+    queueMicrotask(updateCheckoutAvailability);
+}
+
 function section(s) {
     const d = el('details');
 
     d.id = 'section-' + s.section_key;
 
-    d.append(el('summary', s.title));
+    const summary = el('summary', s.title);
+    d.append(summary);
+    bindSectionHistory(d,summary);
+
+    if (s.tab === 'stay' && s.section_key === 'check-out') {
+        renderCheckoutSection(d,s);
+        return d;
+    }
 
     if (s.section_key === 'emergency') {
         renderEmergencyInformation(d);
@@ -3006,7 +3148,7 @@ function section(s) {
 
             [
                 'Where do I return the keys?',
-                'Please return your keys to the designated key return box near the complex gate, against the wall. Refer to your check-out instructions.',
+                checkoutKeyInstructions(portal.sections.find(x => x.tab === 'stay' && x.section_key === 'check-out')),
                 'stay', 'check-out'
             ],
 
@@ -3199,23 +3341,9 @@ function section(s) {
     }
 
     if (
-        s.section_key === 'check-in' ||
-        s.section_key === 'check-out'
+        s.section_key === 'check-in'
     ) {
-        const time =
-            s.section_key === 'check-in'
-                ? g.check_in_time
-                : g.check_out_time;
-
-        d.append(el('p', (time || '').slice(0, 5)));
-        if (s.section_key === 'check-out' && !owner) {
-            if (g.check_out_status === 'confirmed') {
-                d.append(el('p', '\u2713 Your departure has been confirmed. Thank you for staying!'));
-            } else if (hasCheckedIn()) {
-                const b = styledButton('Confirm your departure', showCheckOutConfirmation);
-                d.append(b);
-            }
-        }
+        d.append(el('p', (g.check_in_time || '').slice(0,5)));
     }
 
     if (tab === 'explore') {
@@ -3321,18 +3449,9 @@ function startArrival() {
         return;
     }
 
-    arrivalStarted = true;
-    tab = 'stay';
-
-    render();
-
-    window.scrollTo(0, 0);
-
-    const first = document.getElementById(
-        'section-key-collection'
-    );
-
-    if (first) first.open = true;
+    navigatePortalView(() => {
+        arrivalStarted = true; galleryOpen = false; activeApplianceId = null; tab = 'stay';
+    }, 'key-collection');
 }
 
 function renderArrival() {
@@ -3411,6 +3530,8 @@ function renderArrival() {
                     styledButton(
                         'Continue \u2192',
                         () => {
+                            cancelPortalRestore();
+                            savePortalView();
                             d.open = false;
 
                             const target =
@@ -3422,11 +3543,9 @@ function renderArrival() {
                             if (target) {
                                 target.open = true;
 
-                                target.scrollIntoView({
-                                    behavior: 'smooth',
-                                    block: 'start'
-                                });
+                                target.scrollIntoView({block:'start'});
                             }
+                            savePortalView('push');
                         }
                     )
                 );
@@ -3461,10 +3580,9 @@ function renderArrival() {
             styledButton(
                 'Back to welcome',
                 () => {
-                    arrivalStarted = false;
-                    tab = 'home';
-                    render();
-                    window.scrollTo(0, 0);
+                    navigatePortalView(() => {
+                        arrivalStarted = false; galleryOpen = false; tab = 'home';
+                    });
                 },
                 true
             )
@@ -3548,8 +3666,10 @@ function showCheckOutConfirmation() {
             Object.assign(label.style, {display:'flex', gap:'10px', alignItems:'flex-start', margin:'14px 0'});
             label.append(input, el('span', text)); dialog.append(label); return input;
         }
-        const vacated = checkbox('We have vacated the apartment.');
-        const keys = checkbox('We have returned the keys to the designated key box.');
+        const vacated = checkbox('We have vacated the apartment and closed and locked the windows and doors.');
+        const keys = checkbox(driftsands108()
+            ? 'We have returned the keys to the drop safe and closed the lid securely.'
+            : 'We have returned the keys as specified in the check-out instructions.');
         const label = el('label', 'Additional notes (optional)'); label.htmlFor = 'checkout-notes';
         const notes = el('textarea'); notes.id = 'checkout-notes'; notes.rows = 4; notes.maxLength = 2000;
         notes.placeholder = 'Anything you would like to bring to our attention?';
@@ -3558,6 +3678,7 @@ function showCheckOutConfirmation() {
         const submit = styledButton('Confirm check-out', async () => {
             if (confirming || !vacated.checked || !keys.checked || !portal) return;
             if (isExpired(portal)) { showExpiredPortal(); return; }
+            if (getStayStatus()?.stage !== 'departure') return;
             if (busy) { feedback.textContent = 'The portal is updating. Please try again shortly.'; return; }
             confirming = true;
             for (const control of [vacated, keys, notes, submit, cancel]) control.disabled = true;
@@ -3579,7 +3700,8 @@ function showCheckOutConfirmation() {
                     check_out_keys_returned: result.check_out_keys_returned
                 });
                 rawSnapshot = JSON.stringify(portal);
-                closeConfirmation(); tab = 'home'; render(); window.scrollTo(0,0);
+                closeConfirmation();
+                navigatePortalView(() => { tab = 'home'; galleryOpen = false; activeApplianceId = null; });
                 const thanks = el('dialog'); confirmationDialog = thanks;
                 thanks.setAttribute('aria-label', 'Departure confirmed');
                 Object.assign(thanks.style, {width:'calc(100% - 32px)', maxWidth:'440px', padding:'24px', borderRadius:'18px', border:'1px solid #D4AF37', background:'#F4EFE6', color:'#0F2B26', textAlign:'center'});
@@ -3890,9 +4012,10 @@ async function submitCheckIn(
 
         closeConfirmation();
 
+        cancelPortalRestore();
         render();
-
         window.scrollTo(0, 0);
+        savePortalView();
 
         showCheckInSuccess(
             result.check_in_status,
@@ -4034,9 +4157,7 @@ function showCheckInSuccess(status, issue) {
                 closeConfirmation();
 
                 if (portal && !isExpired(portal)) {
-                    tab = 'home';
-                    render();
-                    window.scrollTo(0, 0);
+                    navigatePortalView(() => { tab = 'home'; galleryOpen = false; activeApplianceId = null; });
                 }
             }
         )
@@ -4268,7 +4389,8 @@ function openConciergeDestination(route) {
             ? 'arrival-host-assistance' : 'section-' + route.key);
         if (target) {
             if (target.tagName === 'DETAILS') target.open = true;
-            target.scrollIntoView({behavior:'smooth',block:'start'});
+            target.scrollIntoView({block:'start'});
+            savePortalView();
         }
         return;
     }
@@ -4497,6 +4619,210 @@ async function sendConciergeMessage(value) {
    PORTAL NAVIGATION
    ========================================= */
 
+/* =========================================
+   BROWSER HISTORY AND VIEW RESTORATION
+   ========================================= */
+
+// Only view metadata is stored in browser history, never guest details,
+// credentials, messages or media URLs. Every restore requires a valid portal.
+let viewRestoring = false;
+let viewRestoreTimers = [];
+let viewSaveTimer = null;
+
+function portalHistory() {
+    try { return window.history || null; } catch { return null; }
+}
+
+function readPortalView() {
+    try {
+        const state = portalHistory()?.state?.rsaGuestView;
+        return state?.version === 1 ? state : null;
+    } catch { return null; }
+}
+
+function capturePortalView() {
+    if (!portal || isExpired(portal)) return null;
+    const y = Math.max(0, Number(window.scrollY) || 0);
+    const details = [...main.querySelectorAll('details[open]')].filter(d => d.id && d.id.startsWith('section-'));
+    // An anchor also keeps the viewport aligned if preceding photos load later.
+    let anchor = null;
+    for (const d of details) {
+        if (typeof d.getBoundingClientRect !== 'function') continue;
+        const r = d.getBoundingClientRect();
+        if (r.top <= 20 && r.bottom > 20) anchor = {id:d.id,offset:r.top};
+    }
+    return {
+        version:1, property:portal.property?.id || portal.property?.slug || '',
+        checkedIn:hasCheckedIn(), tab, arrival:arrivalStarted,
+        gallery:galleryOpen, appliance:activeApplianceId || null,
+        open:details.map(d => d.id).slice(0,50), y, anchor
+    };
+}
+
+function savePortalView(mode = 'replace') {
+    if (viewRestoring) return;
+    const h = portalHistory();
+    const state = capturePortalView();
+    if (!h || !state) return;
+    try {
+        const old = readPortalView();
+        const route = v => JSON.stringify(v && [v.property,v.checkedIn,v.tab,v.arrival,v.gallery,v.appliance,v.open]);
+        const method = mode === 'push' && old && route(old) !== route(state) ? 'pushState' : 'replaceState';
+        h[method]({rsaGuestView:state}, '', location.href);
+    } catch {}
+}
+
+function cancelPortalRestore(save = false) {
+    for (const timer of viewRestoreTimers) clearTimeout(timer);
+    viewRestoreTimers = [];
+    clearTimeout(viewSaveTimer);
+    viewSaveTimer = null;
+    const wasRestoring = viewRestoring;
+    viewRestoring = false;
+    if (save && wasRestoring) savePortalView();
+}
+
+function clearPortalHistoryView() {
+    cancelPortalRestore();
+    try {
+        if (readPortalView()) portalHistory()?.replaceState(null,'',location.href);
+    } catch {}
+}
+
+function restorePortalScroll(state) {
+    cancelPortalRestore();
+    if (!state || !portal || isExpired(portal)) {
+        window.scrollTo(0,0);
+        savePortalView();
+        return;
+    }
+    const target = Math.max(0, Number(state.y) || 0);
+    const anchor = state.anchor;
+    function restore() {
+        if (!portal || isExpired(portal)) return;
+        let y = target;
+        if (anchor && typeof anchor.id === 'string' && Number.isFinite(anchor.offset)) {
+            const node = document.getElementById(anchor.id);
+            if (node?.open && typeof node.getBoundingClientRect === 'function') {
+                y = (Number(window.scrollY) || 0) + node.getBoundingClientRect().top - anchor.offset;
+            }
+        }
+        window.scrollTo(0,Math.max(0,y));
+    }
+    viewRestoring = true;
+    restore();
+    // Lazy photos and forecasts can increase page height after the initial render.
+    // Any guest interaction cancels these retries immediately.
+    for (const delay of [80,300,700,1400]) {
+        viewRestoreTimers.push(setTimeout(() => {
+            if (!viewRestoring) return;
+            restore();
+            if (delay === 1400) {
+                viewRestoring = false;
+                viewRestoreTimers = [];
+                savePortalView();
+            }
+        },delay));
+    }
+}
+
+function applyPortalView(saved) {
+    if (!portal || isExpired(portal)) return;
+    cancelPortalRestore();
+    const checked = hasCheckedIn();
+    const property = portal.property?.id || portal.property?.slug || '';
+    const state = saved && saved.checkedIn === checked && saved.property === property ? saved : null;
+    const galleryAvailable = portal.sections.some(s => s.tab === 'home' && s.section_key === 'gallery' && s.visible !== false);
+    tab = checked && ['home','stay','explore','info'].includes(state?.tab) ? state.tab : 'home';
+    arrivalStarted = !checked && !!state?.arrival;
+    if (arrivalStarted) tab = 'stay';
+    galleryOpen = !!state?.gallery && galleryAvailable;
+    activeApplianceId = checked && tab === 'stay' && !galleryOpen && applianceSectionAvailable() &&
+        availableAppliances().some(a => a.id === state?.appliance) ? state.appliance : null;
+    closeGalleryViewer();
+    render();
+    if (Array.isArray(state?.open)) {
+        for (const id of state.open.slice(0,50)) {
+            if (typeof id !== 'string' || !id.startsWith('section-')) continue;
+            const node = document.getElementById(id);
+            if (node?.tagName === 'DETAILS' && node.isConnected) node.open = true;
+        }
+    }
+    restorePortalScroll(state);
+}
+
+function navigatePortalView(change, key = null, restoreFocus = false) {
+    if (!portal) return;
+    if (isExpired(portal)) { showExpiredPortal(); return; }
+    cancelPortalRestore();
+    savePortalView();
+    closeGalleryViewer();
+    change();
+    render();
+    window.scrollTo(0,0);
+    if (key) {
+        const d = document.getElementById('section-' + key);
+        if (d?.tagName === 'DETAILS') {
+            d.open = true;
+            d.scrollIntoView({block:'start'});
+        }
+    }
+    if (restoreFocus) main.querySelector('#appliance-guide-title')?.focus({preventScroll:true});
+    savePortalView('push');
+}
+
+function bindSectionHistory(details, summary) {
+    // Capture before the native toggle, so Back restores the previous accordion.
+    summary.addEventListener('click', e => {
+        e.preventDefault();
+        if (!portal) return;
+        if (isExpired(portal)) { showExpiredPortal(); return; }
+        cancelPortalRestore();
+        savePortalView();
+        details.open = !details.open;
+        savePortalView('push');
+    });
+}
+
+function installPortalHistory() {
+    const h = portalHistory();
+    if (!h) return;
+    try { h.scrollRestoration = 'manual'; } catch {}
+    window.addEventListener('scroll', () => {
+        if (viewRestoring) return;
+        clearTimeout(viewSaveTimer);
+        viewSaveTimer = setTimeout(() => savePortalView(),110);
+    },{passive:true});
+    for (const name of ['pointerdown','touchstart','wheel','keydown']) {
+        window.addEventListener(name, () => {
+            if (viewRestoring) cancelPortalRestore(true);
+        },{passive:true});
+    }
+    window.addEventListener('pagehide', () => {
+        if (!viewRestoring) savePortalView();
+        cancelPortalRestore();
+    });
+    window.addEventListener('pageshow', event => {
+        if (!event.persisted) return;
+        if (isExpired(portal)) showExpiredPortal();
+        else void load();
+    });
+    window.addEventListener('popstate', () => {
+        // Never restore a route for a different guest link or an expired stay.
+        const current = new URLSearchParams(location.hash.slice(1)).get('g');
+        if (current !== token || location.pathname.endsWith('/preview.html') !== owner) {
+            location.reload();
+            return;
+        }
+        cancelPortalRestore();
+        if (!portal) return;
+        if (isExpired(portal)) { showExpiredPortal(); return; }
+        if (!confirming) closeConfirmation();
+        closeConciergeDialog();
+        applyPortalView(readPortalView());
+    });
+}
+
 function go(t, key) {
     if (!portal) return;
 
@@ -4510,25 +4836,12 @@ function go(t, key) {
         return;
     }
 
-    closeGalleryViewer();
-    galleryOpen = false;
-    activeApplianceId = null;
-    tab = t;
-
-    render();
-
-    window.scrollTo(0, 0);
-
-    if (key) {
-        const d = document.getElementById(
-            'section-' + key
-        );
-
-        if (d) {
-            d.open = true;
-            d.scrollIntoView();
-        }
-    }
+    if (!['home','stay','explore','info'].includes(t)) return;
+    navigatePortalView(() => {
+        galleryOpen = false;
+        activeApplianceId = null;
+        tab = t;
+    },key);
 }
 
 /* =========================================
@@ -4769,6 +5082,7 @@ async function preview() {
    ========================================= */
 
 function showExpiredPortal() {
+    clearPortalHistoryView();
     clearConcierge(true);
     closeGalleryViewer();
     closeConfirmation();
@@ -4893,6 +5207,7 @@ function showExpiredPortal() {
    ========================================= */
 
 function fail(message) {
+    clearPortalHistoryView();
     clearConcierge(true);
     closeGalleryViewer();
     closeConfirmation();
@@ -4983,35 +5298,14 @@ async function load() {
             rawSnapshot = snapshot;
             mediaGeneration++;
             mediaCache.clear();
-            const open = [
-                ...main.querySelectorAll('details[open]')
-            ].map(d => d.id);
-
-            const previouslyCheckedIn =
-                hasCheckedIn();
-
-            if (portal && portal.property.slug !== data.property.slug) clearWeather();
+            const previous = portal;
+            const saved = previous && !viewRestoring ? capturePortalView() : readPortalView();
+            const previouslyCheckedIn = hasCheckedIn();
+            if (previous && previous.property.slug !== data.property.slug) clearWeather();
             portal = data;
 
-            if (
-                !previouslyCheckedIn &&
-                hasCheckedIn()
-            ) {
-                closeConfirmation();
-
-                arrivalStarted = false;
-                tab = 'home';
-            }
-
-            render();
-
-            for (const id of open) {
-                const d = document.getElementById(id);
-
-                if (d) {
-                    d.open = true;
-                }
-            }
+            if (previous && !previouslyCheckedIn && hasCheckedIn()) closeConfirmation();
+            applyPortalView(saved);
         }
 
     } catch (e) {
@@ -5092,6 +5386,7 @@ async function resolveMedia(data, scope, key) {
    AUTOMATIC UPDATES AND EXPIRY
    ========================================= */
 
+installPortalHistory();
 load();
 
 setInterval(() => {
@@ -5135,6 +5430,7 @@ setInterval(() => {
 
     if (portal && !isExpired(portal)) {
         updateStayStatus();
+        updateCheckoutAvailability();
     }
 
 }, 1000);
