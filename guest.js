@@ -3028,6 +3028,94 @@ function renderCheckoutSection(root, s) {
     queueMicrotask(updateCheckoutAvailability);
 }
 
+/* =========================================
+   EXPLORE RECOMMENDATION PHOTOGRAPHS
+   ========================================= */
+
+const exploreCategoryAliases = {
+    beaches: ['beach','beaches'],
+    restaurants: ['restaurant','restaurants'],
+    activities: ['activity','activities'],
+    attractions: ['attraction','attractions'],
+    family: ['family'],
+    shopping: ['shopping','shop','shops']
+};
+
+function matchesExploreCategory(a, key) {
+    return a?.visible !== false &&
+        (exploreCategoryAliases[key] || []).includes(String(a?.category || '').trim().toLowerCase());
+}
+
+function installExploreCardStyles() {
+    if (document.getElementById('rsa-explore-card-styles')) return;
+    const style = el('style');
+    style.id = 'rsa-explore-card-styles';
+    style.textContent = `
+        .rsa-explore-card {min-width:0}
+        .rsa-explore-card h3 {margin:4px 0 10px}
+        .rsa-explore-card p {margin:0 0 9px;overflow-wrap:anywhere}
+        .rsa-explore-footer {
+            display:flex;align-items:center;justify-content:space-between;
+            gap:10px;min-width:0
+        }
+        .rsa-explore-footer:empty {display:none}
+        .rsa-explore-actions {display:flex;flex-wrap:wrap;align-items:center;gap:4px;min-width:0;flex:1}
+        .rsa-explore-actions:empty {display:none}
+        .rsa-explore-actions .action {margin:3px 0;white-space:normal;overflow-wrap:anywhere}
+        .rsa-explore-thumbnail {
+            display:none!important;
+            width:clamp(64px,22vw,96px);
+            height:clamp(64px,22vw,96px);
+            border-radius:10px;object-fit:cover;object-position:center;
+            flex:0 0 auto;margin-left:auto;
+            border:1px solid #d4af3740;
+        }
+        .rsa-explore-thumbnail.rsa-explore-ready:not([hidden]) {display:block!important}
+        @media(max-width:350px) {
+            .rsa-explore-footer {gap:7px}
+            .rsa-explore-actions .action {padding:10px 12px;font-size:12px}
+        }
+    `;
+    document.head.append(style);
+}
+
+function renderExploreRecommendation(a) {
+    installExploreCardStyles();
+    const card = el('article',null,'rsa-explore-card');
+    card.append(el('h3',a.name));
+    const description = [a.description,a.address,a.distance].filter(Boolean).join('\n');
+    if (description) card.append(el('p',description));
+
+    const footer = el('div',null,'rsa-explore-footer');
+    const actions = el('div',null,'rsa-explore-actions');
+    addLink(actions,'Website',a.website_url);
+    addLink(actions,'Directions',a.directions_url);
+    if (actions.children.length) footer.append(actions);
+
+    const url = typeof a.image_url === 'string' ? a.image_url.trim() : '';
+    if (url) {
+        // Keep the existing private media signing flow. A thumbnail occupies
+        // no space until it has loaded successfully, including failed URLs.
+        image(footer,url,a.name || 'Local attraction');
+        const photo = footer.querySelector('img');
+        if (photo) {
+            photo.className = 'rsa-explore-thumbnail';
+            photo.decoding = 'async';
+            // Hidden lazy images can wait indefinitely for layout; use eager
+            // decoding so the optional thumbnail appears only after loading.
+            photo.loading = 'eager';
+            function ready() {
+                if (photo.naturalWidth > 0) photo.classList.add('rsa-explore-ready');
+            }
+            photo.addEventListener('load',ready);
+            photo.addEventListener('error',() => photo.classList.remove('rsa-explore-ready'));
+            if (photo.src && photo.complete && photo.naturalWidth) ready();
+        }
+    }
+    if (footer.children.length) card.append(footer);
+    return card;
+}
+
 function section(s) {
     const d = el('details');
 
@@ -3346,46 +3434,11 @@ function section(s) {
         d.append(el('p', (g.check_in_time || '').slice(0,5)));
     }
 
-    if (tab === 'explore') {
-      const cats = {
-    beaches: ['beach', 'beaches'],
-    restaurants: ['restaurant', 'restaurants'],
-    activities: ['activity', 'activities'],
-    attractions: ['attraction', 'attractions'],
-    family: ['family'],
-    shopping: ['shopping', 'shop']
-};
-
+    if (s.tab === 'explore') {
         for (const a of portal.attractions || []) {
-            if (
-                !(cats[s.section_key] || []).includes(
-                    String(a.category).toLowerCase()
-                )
-            ) continue;
-
-            const c = el('article');
-
-            c.append(el('h3', a.name));
-
-            if (a.image_url) {
-                image(c, a.image_url, a.name);
+            if (matchesExploreCategory(a,s.section_key)) {
+                d.append(renderExploreRecommendation(a));
             }
-
-            c.append(
-                el(
-                    'p',
-                    [
-                        a.description,
-                        a.address,
-                        a.distance
-                    ].filter(Boolean).join('\n')
-                )
-            );
-
-            addLink(c, 'Website', a.website_url);
-            addLink(c, 'Directions', a.directions_url);
-
-            d.append(c);
         }
     }
 
@@ -5347,13 +5400,12 @@ async function resolveMedia(data, scope, key) {
                 .in('section_id', selected.map(s => s.id))
                 .eq('visible', true).order('sort_order'));
         }
-        const cats = {beaches:['beach','beaches'],restaurants:['restaurant','restaurants'],activities:['activity','activities'],attractions:['attraction','attractions'],shopping:['shopping','shop']};
         const appliance = scope === 'appliance'
             ? applianceRows(data.appliances).find(a => a.id === key) : null;
         if (scope === 'appliance' && !appliance) throw Error('Appliance unavailable');
         const rows = scope === 'appliance' ? [appliance, ...applianceRows(appliance.instructions), ...applianceRows(appliance.images)] :
             scope === 'hero' ? [data.hero].filter(Boolean) : scope === 'gallery' ? data.gallery : [
-            ...selected, ...data.attractions.filter(a => (cats[key] || []).includes(String(a.category).toLowerCase()))
+            ...selected, ...(data.attractions || []).filter(a => matchesExploreCategory(a,key))
         ];
         let paths = [...new Set(rows.map(r => r.image_url).filter(u => u?.startsWith('private:')).map(u => u.slice(8)).concat(extra.map(r => r.storage_path)))];
         if (scope === 'appliance') {
