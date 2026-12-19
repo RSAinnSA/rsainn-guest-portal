@@ -17,6 +17,7 @@ let activityFetchedAt = 0;
 let activityLoading = false;
 let activityUnavailable = false;
 let activityDialog = null;
+let mediaOptimizerDialog = null;
 
 
 const form = $('stayForm');
@@ -638,6 +639,183 @@ function activityPanel() {
         }
     }
 }
+
+/* =========================================
+   STAFF-ONLY PRIVATE IMAGE OPTIMIZER
+   ========================================= */
+
+const RSA_IMAGE_VARIANTS = [
+    {kind:'thumb',limit:480,quality:0.72,minimum:35*1024},
+    {kind:'display',limit:1600,quality:0.82,minimum:160*1024}
+];
+function mediaVariantValid(row,propertyId,kind) {
+    const original=row?.name;
+    const path=row?.[kind+'_path'];
+    if(typeof original!=='string'||typeof path!=='string'||!original.startsWith(propertyId+'/')||
+        original.includes('..')||original.includes('\\')||!path.startsWith(original+'.rsa-v1-'))return false;
+    return new RegExp('^\\.rsa-v1-[0-9a-f]{32}-'+kind+'\\.webp$').test(path.slice(original.length));
+}
+function formatMediaBytes(value) {
+    const n=Number(value)||0;
+    if(n>=1024*1024)return (n/1024/1024).toFixed(1)+' MB';
+    return Math.round(n/1024)+' KB';
+}
+function neededMediaVariants(row,propertyId) {
+    const size=Number(row.source_bytes)||0;
+    return RSA_IMAGE_VARIANTS.filter(v=>mediaVariantValid(row,propertyId,v.kind)&&
+        row[v.kind+'_ready']!==true&&(!size||size>v.minimum));
+}
+async function scanPropertyMedia(propertyId) {
+    if(!staffReady || !properties.some(p=>p.id===propertyId))throw Error('Staff access required.');
+    const results=[];
+    let after=null;
+    for(let page=0;page<10;page++){
+        const rows=checked(await db.rpc('rsainn_media_optimization_inventory',{p_property_id:propertyId,p_after:after}));
+        if(!Array.isArray(rows))throw Error('Image inventory unavailable.');
+        for(const row of rows)if(row&&typeof row.name==='string'&&row.name.startsWith(propertyId+'/'))results.push(row);
+        if(rows.length<300)return results;
+        const last=rows[rows.length-1]?.name;
+        if(typeof last!=='string'||last===after)throw Error('Image inventory pagination failed.');
+        after=last;
+    }
+    throw Error('More than 3,000 images found. Contact your developer to optimize in smaller batches.');
+}
+async function decodeOptimizableImage(blob) {
+    const url=URL.createObjectURL(blob);
+    try{
+        const img=new Image();
+        const result=await new Promise((resolve,reject)=>{
+            img.onload=()=>resolve(img);
+            img.onerror=()=>reject(Error('Image could not be decoded.'));
+            img.src=url;
+        });
+        const width=result.naturalWidth,height=result.naturalHeight;
+        if(!width||!height||width*height>55_000_000)throw Error('Unsupported image dimensions.');
+        return {img:result,width,height,dispose:()=>URL.revokeObjectURL(url)};
+    }catch(e){URL.revokeObjectURL(url);throw e;}
+}
+async function createMediaVariant(decoded,config) {
+    const ratio=Math.min(1,config.limit/Math.max(decoded.width,decoded.height));
+    const canvas=document.createElement('canvas');
+    canvas.width=Math.max(1,Math.round(decoded.width*ratio));
+    canvas.height=Math.max(1,Math.round(decoded.height*ratio));
+    try {
+        const ctx=canvas.getContext('2d',{alpha:true});
+        if(!ctx)throw Error('Image optimization is unavailable in this browser.');
+        ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='high';
+        ctx.drawImage(decoded.img,0,0,canvas.width,canvas.height);
+        const blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/webp',config.quality));
+        if(!blob||blob.type!=='image/webp')throw Error('This browser cannot encode WebP. Please use Chrome or Edge.');
+        return blob;
+    }finally{canvas.width=1;canvas.height=1;}
+}
+function closeMediaOptimizer() {
+    if(mediaOptimizerDialog){mediaOptimizerDialog.remove();mediaOptimizerDialog=null;}
+}
+function renderMediaOptimizerControl() {
+    const root=$('records');
+    let panel=$('mediaOptimizerControl');
+    if(!panel){panel=node('div','');panel.id='mediaOptimizerControl';root.before(panel);}
+    panel.replaceChildren();
+    const open=button('Optimise property images',()=>openMediaOptimizer());
+    Object.assign(panel.style,{margin:'10px 0 18px',display:'flex',gap:'12px',alignItems:'center',flexWrap:'wrap'});
+    panel.append(open,node('small','Smaller private WebP copies; original photographs are retained.'));
+}
+function openMediaOptimizer() {
+    if(!staffReady || mediaOptimizerDialog)return;
+    const d=node('dialog','');mediaOptimizerDialog=d;
+    d.setAttribute('aria-label','Private property image optimisation');
+    Object.assign(d.style,{width:'min(620px, calc(100% - 30px))',maxHeight:'85vh',overflow:'auto',boxSizing:'border-box',padding:'20px',borderRadius:'16px',background:'#F4EFE6',color:'#0F2B26',border:'1px solid #D4AF37'});
+    const heading=node('h2','Optimise property images');
+    const description=node('p','Create smaller WebP thumbnails and display images in private storage. Originals are not changed or deleted; only smaller copies are uploaded. This uses your current storage and bandwidth allowance.');
+    const label=node('label','Select property');
+    const select=node('select','');
+    select.id='rsa-optimize-property';
+    label.htmlFor=select.id;
+    for(const p of properties){
+        const opt=node('option',p.name);opt.value=p.id;select.append(opt);
+    }
+    const status=node('p','Scan a property to see which images need optimization.');
+    status.setAttribute('role','status');
+    Object.assign(status.style,{whiteSpace:'pre-wrap',overflowWrap:'anywhere'});
+    const progress=node('progress','');progress.max=1;progress.value=0;
+    progress.style.width='100%';progress.hidden=true;
+    let inventory=[],propertyId='',running=false,scanning=false,cancelled=false;
+    const scan=button('Scan images',async()=>{
+        if(running||scanning||!staffReady)return;
+        scanning=true;start.disabled=true;select.disabled=true;progress.hidden=true;
+        status.textContent='Checking private image inventory…';
+        inventory=[];
+        try{
+            propertyId=select.value;
+            inventory=await scanPropertyMedia(propertyId);
+            if(mediaOptimizerDialog!==d)return;
+            const candidates=inventory.filter(row=>neededMediaVariants(row,propertyId).length);
+            const variants=candidates.reduce((n,row)=>n+neededMediaVariants(row,propertyId).length,0);
+            const total=candidates.reduce((n,row)=>n+(Number(row.source_bytes)||0),0);
+            status.textContent=inventory.length+' original images found. '+candidates.length+' need optimization ('+variants+' potential smaller copies).\nEstimated original data to download: '+formatMediaBytes(total)+'. Only new versions that are meaningfully smaller will be uploaded.';
+            start.disabled=candidates.length===0;
+        }catch{status.textContent='Unable to scan images. Ensure the media optimization SQL has been deployed.';}
+        finally{scanning=false;select.disabled=false;scan.disabled=false;}
+    });
+    const start=node('button','Create optimized copies');
+    start.type='button';
+    start.onclick=async()=>{
+        if(running||scanning||!staffReady||propertyId!==select.value)return;
+        const candidates=inventory.filter(row=>neededMediaVariants(row,propertyId).length);
+        if(!candidates.length)return;
+        running=true;cancelled=false;start.disabled=true;
+        select.disabled=true;scan.disabled=true;dismiss.disabled=true;cancel.disabled=false;
+        progress.hidden=false;progress.max=candidates.length;progress.value=0;
+        const store=db.storage.from('portal-media');
+        let created=0,skipped=0,failed=0,uploaded=0,saved=0,done=0;
+        try{
+            for(const row of candidates){
+                if(cancelled||!staffReady||mediaOptimizerDialog!==d)break;
+                const configs=neededMediaVariants(row,propertyId);
+                let decoded=null;
+                status.textContent='Optimising image '+(done+1)+' of '+candidates.length+'…\n'+created+' copies created · '+formatMediaBytes(uploaded)+' additional storage';
+                try{
+                    // Inventory is property-scoped; Storage RLS still enforces staff permission.
+                    if(!configs.length)continue;
+                    if(Number(row.source_bytes)>20*1024*1024){skipped+=configs.length;continue;}
+                    const source=checked(await store.download(row.name));
+                    if(!source || typeof source.size!=='number' || source.size>20*1024*1024){skipped+=configs.length;continue;}
+                    if(cancelled||!staffReady)break;
+                    decoded=await decodeOptimizableImage(source);
+                    for(const config of configs){
+                        if(cancelled||!staffReady||mediaOptimizerDialog!==d)break;
+                        const variant=await createMediaVariant(decoded,config);
+                        if(cancelled||!staffReady)break;
+                        if(variant.size>=source.size*0.85){skipped++;continue;}
+                        const path=row[config.kind+'_path'];
+                        if(!mediaVariantValid(row,propertyId,config.kind)){failed++;continue;}
+                        const response=await store.upload(path,variant,{contentType:'image/webp',cacheControl:'120',upsert:false});
+                        if(response.error){failed++;continue;}
+                        created++;uploaded+=variant.size;saved+=source.size-variant.size;
+                    }
+                }catch{failed++;}
+                finally{decoded?.dispose();done++;progress.value=done;}
+            }
+            status.textContent=(cancelled?'Paused. ':'Finished. ')+created+' optimized copies created · '+skipped+' skipped · '+failed+' failed.\nAdditional private storage: '+formatMediaBytes(uploaded)+'. Combined byte reduction compared with original files: '+formatMediaBytes(saved)+'. Refresh a guest portal to use the new copies. Original files were not changed.';
+        }finally{
+            running=false;select.disabled=false;scan.disabled=false;dismiss.disabled=false;cancel.disabled=true;
+            start.disabled=true;
+            inventory=[]; // Rescan before another run.
+        }
+    };
+    start.disabled=true;
+    const cancel=node('button','Pause after current image');cancel.type='button';
+    cancel.onclick=()=>{cancelled=true;cancel.disabled=true;};
+    cancel.disabled=true;
+    const dismiss=button('Close',()=>{if(!running&&!scanning)closeMediaOptimizer();});
+    select.onchange=()=>{inventory=[];start.disabled=true;status.textContent='Scan the selected property first.';};
+    const toolbar=node('div','','toolbar');toolbar.append(scan,start,cancel,dismiss);
+    d.append(heading,description,label,select,status,progress,toolbar);
+    d.addEventListener('cancel',e=>{e.preventDefault();if(!running&&!scanning)closeMediaOptimizer();});
+    document.body.append(d);d.showModal();
+}
+
 function activityForStay(s) {
     const panel=node('div','','rsa-guest-activity');
     Object.assign(panel.style,{border:'1px solid #D4AF3755',borderRadius:'12px',padding:'12px',margin:'10px 0 14px',background:'#F4EFE6',color:'#0F2B26'});
@@ -762,6 +940,7 @@ function render() {
 
     renderArrivalSummary();
     activityPanel();
+    renderMediaOptimizerControl();
 
     for (const s of stays) {
         if (s.archived_at) continue;
@@ -1228,6 +1407,7 @@ $('loginForm').onsubmit = action(async () => {
 $('logout').onclick = action(async () => {
     staffReady = false;
     closeActivityHistory();
+    closeMediaOptimizer();
     activityStats=null;
 
     checked(await db.auth.signOut());

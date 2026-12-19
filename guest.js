@@ -16,6 +16,7 @@ let rawSnapshot = '';
 let galleryOpen = false;
 let activeApplianceId = null;
 const mediaCache = new Map();
+const mediaInflight = new Map();
 let mediaGeneration = 0;
 
 
@@ -59,14 +60,16 @@ function addLink(root, label, url) {
     if (a) root.append(a);
 }
 
-function image(root, url, alt) {
-    if (!url) return;
+function image(root, url, alt, options = {}) {
+    if (typeof url !== 'string' || !url) return;
+    const i = el('img');
+    i.alt = alt || '';
+    i.loading = options.eager ? 'eager' : 'lazy';
+    i.decoding = 'async';
+    if (options.priority) i.fetchPriority = options.priority;
+    i.referrerPolicy = 'no-referrer';
     if (url.startsWith('private:')) {
-        const i = el('img');
         i.dataset.mediaPath = url.slice(8);
-        i.alt = alt || '';
-        i.loading = 'lazy';
-        i.referrerPolicy = 'no-referrer';
         i.hidden = true;
         root.append(i);
         return;
@@ -74,16 +77,12 @@ function image(root, url, alt) {
     try {
         const u = new URL(url, location.href);
         if (u.protocol !== 'https:' && u.origin !== location.origin) return;
-        const i = el('img');
         i.src = u.href;
-        i.alt = alt || '';
-        i.loading = 'lazy';
-        i.referrerPolicy = 'no-referrer';
         root.append(i);
     } catch {}
 }
 
-function bindMedia(root, scope, key, photoAnchor = null) {
+function bindMedia(root, scope, key, photoAnchor = null, variant = 'display') {
     let running = false;
     let complete = false;
     const hydrate = async () => {
@@ -92,7 +91,7 @@ function bindMedia(root, scope, key, photoAnchor = null) {
         const generation = mediaGeneration;
         const data = portal;
         try {
-            const result = await resolveMedia(data, scope, key);
+            const result = await resolveMedia(data, scope, key, variant);
             if (!root.isConnected || generation !== mediaGeneration || !portal || isExpired(portal)) return;
             for (const img of root.querySelectorAll('img[data-media-path]')) {
                 const url = result.urls[img.dataset.mediaPath];
@@ -100,9 +99,9 @@ function bindMedia(root, scope, key, photoAnchor = null) {
                     img.addEventListener('error', async () => {
                         if (!img.isConnected || !portal || isExpired(portal)) return;
                         try {
-                            mediaCache.delete(scope + ':' + (key || ''));
-                            const fresh = await resolveMedia(portal, scope, key);
-                            if (img.isConnected && generation === mediaGeneration && fresh.urls[img.dataset.mediaPath]) img.src = fresh.urls[img.dataset.mediaPath];
+                            // A broken/stale derivative must never hide the original.
+                            const fresh = await resolveMedia(portal, scope, key, 'original', true);
+                            if (img.isConnected && generation === mediaGeneration && portal && !isExpired(portal) && fresh.urls[img.dataset.mediaPath]) img.src = fresh.urls[img.dataset.mediaPath];
                         } catch {}
                     }, {once:true});
                     img.src = url; img.hidden = false;
@@ -113,9 +112,22 @@ function bindMedia(root, scope, key, photoAnchor = null) {
                     const url = result.urls[r.storage_path];
                     if (!url) continue;
                     const figure = el('div');
-                    image(figure, url, r.caption);
+                    image(figure, 'private:' + r.storage_path, r.caption);
                     const photo = figure.querySelector('img');
-                    if (photo) photo.loading = 'eager';
+                    if (photo) {
+                        // Reserve a modest placeholder to make native lazy loading useful.
+                        photo.style.aspectRatio='4 / 3';
+                        photo.style.objectFit='contain';
+                        photo.addEventListener('load',()=>{photo.style.aspectRatio='';photo.style.objectFit='';},{once:true});
+                        photo.addEventListener('error',async()=>{
+                            if(!photo.isConnected || generation!==mediaGeneration || !portal || isExpired(portal))return;
+                            try {
+                                const fresh=await resolveMedia(portal,scope,key,'original',true);
+                                if(photo.isConnected && generation===mediaGeneration && portal && !isExpired(portal) && fresh.urls[r.storage_path])photo.src=fresh.urls[r.storage_path];
+                            }catch{}
+                        },{once:true});
+                        photo.src=url;photo.hidden=false;
+                    }
                     if (r.caption) figure.append(el('p', r.caption));
                     photoAnchor.append(figure);
                 }
@@ -488,7 +500,7 @@ function updateStayStatus() {
 function welcomeImage(root) {
     const frame = el('div', null, 'daily-hero');
     const h = portal.hero;
-    if (h?.image_url) image(frame, h.image_url, h.alt_text || h.title);
+    if (h?.image_url) image(frame,h.image_url,h.alt_text||h.title,{eager:true,priority:'high'});
     const photo = frame.querySelector('img');
     if (photo) { photo.loading = 'eager'; photo.fetchPriority = 'high'; }
     const overlay = el('div', null, 'hero-overlay');
@@ -651,8 +663,10 @@ function galleryPanel() {
     }));
 }
 let galleryViewer = null;
+let galleryThumbCleanup = null;
 function closeGalleryViewer() {
     if (galleryViewer) galleryViewer.close();
+    if(galleryThumbCleanup){galleryThumbCleanup();galleryThumbCleanup=null;}
 }
 function installNavigationStyles() {
     if (document.getElementById('rsa-navigation-styles')) return;
@@ -780,15 +794,69 @@ function renderGallery() {
     const generation = mediaGeneration;
     const data = portal;
     const valid = () => photos.isConnected && generation === mediaGeneration && portal && !isExpired(portal);
-    let pending = null;
-    function getMedia(force = false) {
+    const pending = new Map();
+    function getMedia(variant='thumb',force = false) {
         if (!valid()) return Promise.reject(Error('Gallery unavailable'));
-        if (pending) return pending;
-        if (force) mediaCache.delete('section:gallery');
-        pending = resolveMedia(data, 'section', 'gallery').finally(() => { pending = null; });
-        return pending;
+        if (pending.has(variant)) return pending.get(variant);
+        const task=resolveMedia(data,'section','gallery',variant,force).finally(()=>pending.delete(variant));
+        pending.set(variant,task);
+        return task;
     }
     let items = [];
+    // Explicit viewport scheduling prevents a browser from opening dozens of
+    // large downloads at once when a gallery contains many photographs.
+    const queued=[];
+    let active=0, cancelled=false;
+    const jobs=new Map(), timers=new Set();
+    const observer=typeof IntersectionObserver==='function' ? new IntersectionObserver(entries=>{
+        for(const entry of entries){
+            if(!entry.isIntersecting)continue;
+            const job=jobs.get(entry.target);
+            observer.unobserve(entry.target);jobs.delete(entry.target);
+            if(job)queued.push(job);
+        }
+        pumpThumbnails();
+    },{rootMargin:'220px 0px',threshold:0.01}) : null;
+    galleryThumbCleanup=()=>{
+        cancelled=true;observer?.disconnect();queued.length=0;jobs.clear();
+        for(const timer of timers)clearTimeout(timer);timers.clear();
+    };
+    function pumpThumbnails(){
+        while(!cancelled && valid() && active<4 && queued.length){
+            const job=queued.shift();if(!job.img.isConnected)continue;
+            active++;void loadThumbnail(job);
+        }
+    }
+    async function loadThumbnail({img,row}){
+        let finished=false,timer=null;
+        const finish=()=>{
+            if(finished)return;finished=true;
+            if(timer!==null){clearTimeout(timer);timers.delete(timer);}
+            active=Math.max(0,active-1);pumpThumbnails();
+        };
+        try {
+            const result=await getMedia('thumb');
+            if(cancelled||!valid()||!img.isConnected){finish();return;}
+            const url=result.urls[row.storage_path];
+            if(!url){finish();return;}
+            let retried=false;
+            img.addEventListener('load',finish,{once:true});
+            const retry=async()=>{
+                if(retried||cancelled||!valid()||!img.isConnected){finish();return;}
+                retried=true;
+                try {
+                    // Re-sign current original if a thumbnail is missing or broken.
+                    const fresh=await getMedia('original',true);
+                    if(cancelled||!valid()||!img.isConnected||!fresh.urls[row.storage_path]){finish();return;}
+                    img.src=fresh.urls[row.storage_path];
+                }catch{finish();}
+            };
+            img.addEventListener('error',retry);
+            img.loading='eager';img.src=url;
+            timer=setTimeout(finish,25000);timers.add(timer);
+            if(img.complete&&img.naturalWidth)finish();
+        }catch{finish();}
+    }
     function openViewer(index, trigger) {
         if (!valid() || galleryViewer) return;
         const d = el('dialog', null, 'gallery-viewer');
@@ -823,24 +891,19 @@ function renderGallery() {
             photo.alt = item.caption || `Property photograph ${index+1}`;
             photo.removeAttribute('src'); photo.onerror = null;
             try {
-                const result = await getMedia();
+                const result = await getMedia('original');
                 if (!valid() || !d.open || seq !== serial) return;
                 const url = result.urls[item.storage_path];
                 if (!url) throw Error('Photograph unavailable');
                 photo.onerror = async () => {
                     photo.onerror = null;
                     try {
-                        const fresh = await getMedia(true);
+                        const fresh = await getMedia('original',true);
                         if (valid() && d.open && seq === serial && fresh.urls[item.storage_path]) photo.src = fresh.urls[item.storage_path];
                     } catch {}
                 };
                 photo.src = url;
-                for (const offset of [-1,1]) {
-                    const adjacent = items[(index+offset+items.length)%items.length];
-                    if (adjacent !== item && result.urls[adjacent.storage_path]) {
-                        const preload = new Image(); preload.referrerPolicy='no-referrer'; preload.src=result.urls[adjacent.storage_path];
-                    }
-                }
+
             } catch { if (d.open && seq === serial) caption.textContent = 'Photograph unavailable. Try another photograph.'; }
         }
         close.onclick = () => d.close();
@@ -862,7 +925,7 @@ function renderGallery() {
     async function fetchPhotos() {
         status.textContent='Loading photographs\u2026'; photos.replaceChildren();
         try {
-            const result=await getMedia();
+            const result=await getMedia('thumb');
             if (!valid()) return;
             items=(result.extra||[]).filter(r=>result.urls[r.storage_path]);
             status.textContent=items.length ? `${items.length} photographs \u00b7 Tap to enlarge` : 'No photographs are available yet.';
@@ -870,15 +933,25 @@ function renderGallery() {
                 const b=el('button',null,'gallery-thumb'); b.type='button';
                 b.setAttribute('aria-label',`Open photograph ${i+1}${r.caption ? ': '+r.caption : ''}`);
                 const img=el('img'); img.alt=r.caption||`Property photograph ${i+1}`; img.loading='lazy'; img.decoding='async'; img.referrerPolicy='no-referrer';
-                img.addEventListener('error',async()=>{
-                    try { const fresh=await getMedia(true); if(valid() && img.isConnected && fresh.urls[r.storage_path]) img.src=fresh.urls[r.storage_path]; } catch {}
-                },{once:true});
-                img.src=result.urls[r.storage_path]; b.append(img); b.onclick=()=>openViewer(i,b);
+                img.style.aspectRatio='1 / 1';img.style.objectFit='cover';
+                b.append(img); b.onclick=()=>openViewer(i,b);
                 const card=el('figure',null,'gallery-card');
                 card.append(b);
                 if(r.caption) card.append(el('figcaption',r.caption));
                 photos.append(card);
+                if(observer){
+                    const job={img,row:r};
+                    if(i<4)queued.push(job);
+                    else{jobs.set(b,job);observer.observe(b);}
+                }else{
+                    // Older browsers use normal lazy loading with original fallback.
+                    img.addEventListener('error',async()=>{
+                        try {const fresh=await getMedia('original',true);if(valid()&&img.isConnected&&fresh.urls[r.storage_path])img.src=fresh.urls[r.storage_path];}catch{}
+                    },{once:true});
+                    img.src=result.urls[r.storage_path];
+                }
             });
+            pumpThumbnails();
         } catch { if(valid()) { status.textContent='Photographs could not be loaded.'; photos.append(styledButton('Retry photographs',fetchPhotos,true)); } }
     }
     fetchPhotos();
@@ -1174,7 +1247,7 @@ function appliancePhoto(root, url, caption, applianceId, hero = false, showCapti
     const img = trigger.querySelector('img');
     if (!img) return;
     img.decoding = 'async';
-    if (hero || url.startsWith('private:')) img.loading = 'eager';
+    if (hero) {img.loading = 'eager';img.fetchPriority='high';}
     Object.assign(img.style, {
         width:'100%',maxHeight:hero ? '340px' : '450px',
         objectFit:hero ? 'cover' : 'contain',borderRadius:'0'
@@ -1227,14 +1300,17 @@ function zoomAppliancePhoto(source, caption, applianceId, trigger) {
     dialog.showModal();
     close.focus();
     enlarged.src = source.src;
+    const originalPath=source.dataset.mediaPath;
+    if(originalPath)void resolveMedia(portal,'appliance',applianceId,'original').then(result=>{
+        if(valid()&&result.urls[originalPath])enlarged.src=result.urls[originalPath];
+    }).catch(()=>{});
     enlarged.onerror = async () => {
         enlarged.onerror = null;
         if (!valid()) return;
         const path = source.dataset.mediaPath;
         if (path) {
             try {
-                mediaCache.delete('appliance:' + applianceId);
-                const fresh = await resolveMedia(portal,'appliance',applianceId);
+                const fresh = await resolveMedia(portal,'appliance',applianceId,'original',true);
                 if (!valid()) return;
                 const url = fresh.urls[path];
                 if (url) { enlarged.src = url; return; }
@@ -3501,7 +3577,7 @@ function section(s) {
 
     const photoAnchor = el('div');
     d.append(photoAnchor);
-    bindMedia(d, 'section', s.section_key, photoAnchor);
+    bindMedia(d, 'section', s.section_key, photoAnchor, s.tab === 'explore' ? 'thumb' : 'display');
 
     if (s.action_url) {
         addLink(
@@ -5413,6 +5489,7 @@ function render() {
     syncConcierge();
     document.title = 'Guest Portal | RSAinn';
     if (galleryOpen) { renderGallery(); return; }
+    if(galleryThumbCleanup){galleryThumbCleanup();galleryThumbCleanup=null;}
 
     if (!hasCheckedIn()) {
         activeApplianceId = null;
@@ -5872,12 +5949,26 @@ async function load() {
    PRIVATE MEDIA RETRIEVAL
    ========================================= */
 
-async function resolveMedia(data, scope, key) {
-    const cacheKey = scope + ':' + (key || '');
-    const cached = mediaCache.get(cacheKey);
-    if (cached && cached.until > Date.now()) return cached.result;
-    const generation = mediaGeneration;
-    let urls = {}, extra = [];
+async function resolveMedia(data, scope, key, variant='original', force=false) {
+    if(!data || !portal || isExpired(portal))throw Error('Media unavailable');
+    const cacheKey=scope+':'+(key||'')+':'+variant;
+    const generation=mediaGeneration;
+    const pendingKey=generation+':'+cacheKey;
+    if(mediaInflight.has(pendingKey))return mediaInflight.get(pendingKey);
+    if(force)mediaCache.delete(cacheKey);
+    const cached=mediaCache.get(cacheKey);
+    if(cached && cached.generation===generation && cached.until>Date.now())return cached.result;
+    const startedAt=Date.now();
+    const request=loadMediaVariant(data,scope,key,variant,generation).then(result=>{
+        if(generation!==mediaGeneration || !portal || isExpired(portal))throw Error('Media unavailable');
+        mediaCache.set(cacheKey,{result,generation,until:Math.min(startedAt+90000,owner?Infinity:Date.parse(data.expires_at))});
+        return result;
+    }).finally(()=>mediaInflight.delete(pendingKey));
+    mediaInflight.set(pendingKey,request);
+    return request;
+}
+async function loadMediaVariant(data,scope,key,variant,generation) {
+    let urls = {}, extra = [], optimized = {};
     if (owner) {
         const selected = scope === 'section'
             ? data.sections.filter(s => s.section_key === key) : [];
@@ -5893,31 +5984,47 @@ async function resolveMedia(data, scope, key) {
             scope === 'hero' ? [data.hero].filter(Boolean) : scope === 'gallery' ? data.gallery : [
             ...selected, ...(data.attractions || []).filter(a => matchesExploreCategory(a,key))
         ];
-        let paths = [...new Set(rows.map(r => r.image_url).filter(u => u?.startsWith('private:')).map(u => u.slice(8)).concat(extra.map(r => r.storage_path)))];
-        if (scope === 'appliance') {
-            paths = paths.filter(path => typeof path === 'string' && path.startsWith(data.property.id + '/')
-                && !path.includes('..') && !path.includes('\\'));
+        const paths = [...new Set(rows.map(r => r.image_url).filter(u => u?.startsWith('private:')).map(u => u.slice(8)).concat(extra.map(r => r.storage_path)))].filter(path=>
+            typeof path==='string'&&path.startsWith(data.property.id+'/')&&!path.includes('..')&&!path.includes('\\'));
+        const targets=new Map(paths.map(path=>[path,path]));
+        if(variant!=='original'&&paths.length){
+            try {
+                const found=check(await db.rpc('rsainn_staff_media_variants',{p_paths:paths,p_variant:variant}));
+                for(const path of paths){
+                    const target=found?.[path];
+                    if(typeof target==='string'&&target.startsWith(path+'.rsa-v1-')&&new RegExp('^\\.rsa-v1-[0-9a-f]{32}-'+variant+'\\.webp$').test(target.slice(path.length)))targets.set(path,target);
+                }
+            }catch{}
         }
-        for (let n = 0; n < paths.length; n += 100) {
-            const signed = check(await db.storage.from('portal-media').createSignedUrls(paths.slice(n,n+100),120));
-            for (const item of signed || []) if (item.path && item.signedUrl && !item.error) urls[item.path] = item.signedUrl;
+        function valid(){return generation===mediaGeneration&&portal&&!isExpired(portal);}
+        async function sign(list) {
+            for(let n=0;n<list.length;n+=100){
+                if(!valid())throw Error('Media unavailable');
+                const batch=list.slice(n,n+100);
+                const signed=check(await db.storage.from('portal-media').createSignedUrls(batch,120));
+                const byPath=new Map((signed||[]).filter(x=>x.path&&x.signedUrl&&!x.error&&batch.includes(x.path)).map(x=>[x.path,x.signedUrl]));
+                for(const [path,target] of targets)if(byPath.has(target)){urls[path]=byPath.get(target);optimized[path]=target!==path;}
+            }
+        }
+        try{await sign([...new Set(targets.values())]);}
+        catch(e){if(variant==='original')throw e;}
+        const missing=paths.filter(path=>!urls[path]);
+        if(variant!=='original'&&missing.length){
+            for(const path of missing)targets.set(path,path);
+            try{await sign(missing);}catch{}
         }
     } else {
         const r = await fetch(RSAINN_CONFIG.supabaseUrl + '/functions/v1/portal-media', {
             method: 'POST',
             headers: {'Content-Type':'application/json','apikey':RSAINN_CONFIG.supabaseKey},
             body: JSON.stringify(scope === 'appliance'
-                ? {token, scope, appliance_id:key}
-                : {token, scope, section_key:key})
+                ? {token, scope, appliance_id:key,variant}
+                : {token, scope, section_key:key,variant})
         });
         if (!r.ok) throw Error('Media unavailable');
-        ({urls, extra} = await r.json());
+        ({urls, extra,optimized={}} = await r.json());
     }
-    const result = {urls, extra};
-    if (generation === mediaGeneration && portal && !isExpired(portal)) {
-        mediaCache.set(cacheKey, {result, until: Math.min(Date.now()+90000, owner ? Infinity : Date.parse(data.expires_at))});
-    }
-    return result;
+    return {urls:urls||{},extra:extra||[],optimized};
 }
 
 /* =========================================
