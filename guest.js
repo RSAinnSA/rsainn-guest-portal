@@ -632,6 +632,15 @@ function appendRSAinnFooter() {
         }
     }
     footer.append(links, el('p', '\u00a9 ' + new Date().getFullYear() + ' RSAinn Holiday Getaways', 'rsa-footer-copy'));
+    if (!owner) {
+        const privacy=el('p','Portal usage is recorded to improve guest support. ','rsa-footer-copy');
+        const policy=link('Privacy notice',new URL('policies/privacy-popia.html',location.href).href);
+        if(policy){
+            Object.assign(policy.style,{fontSize:'inherit',color:'inherit',textDecoration:'underline',display:'inline',padding:'0',margin:'0',background:'transparent',border:'0'});
+            privacy.append(policy);
+        }
+        footer.append(privacy);
+    }
     main.append(footer);
     paintWeather();
 }
@@ -4606,6 +4615,29 @@ let conciergeController = null;
 let conciergeEpoch = 0;
 let conciergeHeader = null;
 let conciergeOldPosition = '';
+let conciergeSaveHistory = false;
+let portalVisitAttempted = false;
+const CONCIERGE_HISTORY_NOTICE = '2026-12-19-v1';
+
+// Count a valid opened guest portal once per page load. Polling, owner
+// preview, invalid/expired links and page navigation do not create extra visits.
+function recordPortalEvent(event) {
+    if (owner || !portal || isExpired(portal) || !['visit','handoff'].includes(event)) return;
+    const eventId = globalThis.crypto?.randomUUID?.();
+    if (!eventId) return;
+    void fetch(RSAINN_CONFIG.supabaseUrl + '/functions/v1/portal-concierge',{
+        method:'POST',
+        headers:{'Content-Type':'application/json',apikey:RSAINN_CONFIG.supabaseKey},
+        body:JSON.stringify({token,event,event_id:eventId}),
+        keepalive:true,cache:'no-store'
+    }).catch(()=>{});
+}
+function recordPortalVisit() {
+    if (owner || portalVisitAttempted || !portal || isExpired(portal)) return;
+    portalVisitAttempted = true;
+    recordPortalEvent('visit');
+}
+
 
 function installConciergeStyles() {
     if (document.getElementById('rsa-concierge-styles')) return;
@@ -4696,6 +4728,17 @@ function installConciergeStyles() {
             text-decoration:underline;border:0;border-radius:0;font:600 11px/1.4 Montserrat,Arial,sans-serif
         }
         .rsa-concierge-disclaimer {font-size:10px;line-height:1.45;text-align:left;color:#53665E;margin:0}
+        .rsa-concierge-privacy {background:#fff;border:1px solid #D4AF3760;border-radius:10px;padding:8px 10px;flex-shrink:0;color:#0F2B26;font-size:11px;line-height:1.4}
+        .rsa-concierge-privacy label {display:flex;align-items:flex-start;gap:8px;cursor:pointer;font-weight:600}
+        .rsa-concierge-privacy input {flex:none;margin:1px 0 0;width:18px;height:18px;accent-color:#1E433B}
+        .rsa-concierge-privacy p {margin:4px 0;font-size:11px}
+        .rsa-concierge-privacy a {color:#1E433B;text-decoration:underline}
+        .rsa-concierge-handoff {background:#fff;border:1px solid #D4AF37;border-radius:12px;padding:12px;display:grid;gap:8px;color:#0F2B26}
+        .rsa-concierge-handoff p {font-size:12px;line-height:1.5;margin:0}
+        .rsa-concierge-handoff textarea {display:block;width:100%;box-sizing:border-box;min-height:110px;font:13px/1.5 Montserrat,Arial,sans-serif;color:#0F2B26;background:#fff;border:1px solid #B7A678;border-radius:8px;padding:9px}
+        .rsa-concierge-handoff button {margin:0;min-height:40px}
+        .rsa-concierge-handoff-status {font-size:11px;color:#53665E}
+
         @media(max-width:480px) {
             dialog.rsa-concierge-dialog {
                 inset:auto 0 0 0;width:100%;max-width:100%;height:84vh;height:84dvh;
@@ -4745,6 +4788,7 @@ function clearConcierge(hideLauncher = false) {
     conciergeController = null;
     conciergePending = null;
     conciergeMessages = [];
+    conciergeSaveHistory = false;
     conciergeContext = '';
     closeConciergeDialog();
     if (hideLauncher) removeConciergeLauncher();
@@ -4842,9 +4886,69 @@ function conciergeHostHelp() {
     }
 }
 
+// Prepare a guest-controlled draft from at most the last two safe exchanges.
+// No guest link, phone number, raw conversation, or automatic message sending.
+function openConciergeHandoff() {
+    if (!portal || isExpired(portal) || !conciergeView || conciergePending) return;
+    if (owner) {
+        conciergeView.log.append(el('p','Staff preview only — no WhatsApp conversation is opened.','rsa-concierge-status'));
+        return;
+    }
+    const log = conciergeView.log;
+    log.querySelector('.rsa-concierge-handoff')?.remove();
+    const box = el('div',null,'rsa-concierge-handoff');
+    box.append(el('strong','Continue with RSAinn on WhatsApp'),
+        el('p','Review and edit this message before sharing it. Nothing is sent automatically. Only the most recent questions and answers that passed the privacy filter are included.'));
+    const draft = el('textarea');
+    draft.rows = 6;
+    draft.maxLength = 3000;
+    draft.setAttribute('aria-label','Edit your WhatsApp message');
+    const exchanges = conciergeMessages.filter(m=>m.role==='assistant' && m.handoff &&
+        typeof m.handoff.question==='string' && typeof m.handoff.answer==='string')
+        .slice(-2).map(m=>'My question: '+m.handoff.question.slice(0,500)+'\nAI response: '+m.handoff.answer.slice(0,700));
+    draft.value = ('Hi RSAinn,\n\nI would appreciate some assistance with my stay at '+String(portal.property.name||'RSAinn').slice(0,100)+'.\n\n'+
+        (exchanges.length ? exchanges.join('\n\n')+'\n\n' : 'My question: \n\n')+'Could you please assist?').slice(0,3000);
+    const status = el('p','','rsa-concierge-handoff-status');
+    status.setAttribute('role','status');
+    const actions = el('div',null,'rsa-concierge-links');
+    const copy = el('button','Copy message');
+    copy.type='button';
+    copy.onclick=async()=>{
+        if (!portal || isExpired(portal)) return;
+        try {await navigator.clipboard.writeText(draft.value);status.textContent='Message copied.';}
+        catch {draft.focus();draft.select();status.textContent='Select and copy the message to share it with your host.';}
+    };
+    const number = phone(portal.host?.phone);
+    if (/^\+[1-9]\d{7,14}$/.test(number)) {
+        const open = el('button','Open WhatsApp');
+        open.type='button';
+        open.onclick=()=>{
+            if (!portal || isExpired(portal) || phone(portal.host?.phone)!==number || !draft.value.trim()) return;
+            const a=link('WhatsApp','https://wa.me/'+number.slice(1)+'?text='+encodeURIComponent(draft.value.slice(0,3000)));
+            if (!a) return;
+            document.body.append(a);
+            a.click();
+            a.remove();
+            recordPortalEvent('handoff');
+            status.textContent='WhatsApp opened with your draft. Review it there and press Send when ready.';
+        };
+        actions.append(open);
+    } else {
+        box.append(el('p','Your host’s WhatsApp number is unavailable. Copy this message and use Contact host.'));
+    }
+    const cancel = el('button','Cancel');
+    cancel.type='button';
+    cancel.onclick=()=>box.remove();
+    actions.append(copy,cancel);
+    box.append(draft,actions,status);
+    log.append(box);
+    log.scrollTop=log.scrollHeight;
+    draft.focus();
+}
+
 function paintConcierge() {
     if (!conciergeView || !conciergeDialog?.isConnected) return;
-    const {log,input,send,clear} = conciergeView;
+    const {log,input,send,clear,saveHistory,handoff} = conciergeView;
     log.replaceChildren();
     const welcome = el('p',
         'Welcome to RSAinn! I can help with questions about your stay. How can I assist you?',
@@ -4869,13 +4973,19 @@ function paintConcierge() {
             (entry.role === 'user' ? ' rsa-concierge-user' : ''));
         bubble.setAttribute('aria-label',entry.role === 'user' ? 'Your message' : 'Concierge');
         log.append(bubble);
+        if(entry.historyStatus==='not_saved')log.append(el('p','This exchange was not saved (privacy filtering or service unavailable).','rsa-concierge-status'));
         const routes = (entry.links || []).filter(conciergeRouteValid);
-        if (routes.length) {
+        if (routes.length || entry.needsHost) {
             const actions = el('div',null,'rsa-concierge-links');
             for (const route of routes.slice(0,3)) {
                 const b = el('button',String(route.label || 'View information').slice(0,100) + ' \u203A');
                 b.type = 'button';
                 b.onclick = () => openConciergeDestination(route);
+                actions.append(b);
+            }
+            if (entry.needsHost) {
+                const b=el('button','Continue on WhatsApp');
+                b.type='button';b.disabled=!!conciergePending;b.onclick=openConciergeHandoff;
                 actions.append(b);
             }
             log.append(actions);
@@ -4888,6 +4998,8 @@ function paintConcierge() {
     }
     send.disabled = !!conciergePending || !input.value.trim();
     clear.disabled = !!conciergePending;
+    if (saveHistory) saveHistory.disabled=!!conciergePending;
+    if (handoff) handoff.disabled=!!conciergePending || !conciergeMessages.length;
     log.scrollTop = log.scrollHeight;
 }
 
@@ -4948,14 +5060,31 @@ function openConcierge() {
     clear.onclick = () => {
         if (conciergePending) return;
         conciergeMessages = [];
+        conciergeSaveHistory = false;
+        if (saveHistory) saveHistory.checked = false;
         input.value = '';
         paintConcierge();
     };
     const host = el('button','Contact host');
     host.type = 'button';
     host.onclick = conciergeHostHelp;
-    tools.append(clear,host);
-    foot.append(form,tools,el('small',
+    const handoff=el('button','WhatsApp handover');
+    handoff.type='button';
+    handoff.onclick=openConciergeHandoff;
+    tools.append(clear,handoff,host);
+    const privacy = el('div',null,'rsa-concierge-privacy');
+    let saveHistory = null;
+    if (!owner) {
+        const label=el('label');
+        saveHistory=el('input');saveHistory.type='checkbox';
+        saveHistory.checked=conciergeSaveHistory;
+        saveHistory.onchange=()=>{conciergeSaveHistory=saveHistory.checked===true;};
+        label.append(saveHistory,el('span','Allow authorised RSAinn staff to save and review my questions and answers for support.'));
+        privacy.append(label,el('p','Optional. Messages are removed from the portal’s active records 30 days after check-out. Usage counts are recorded even if you leave this unchecked. New chat clears this screen, not previously saved messages.'));
+        const policy=link('Privacy & POPIA notice',new URL('policies/privacy-popia.html',location.href).href);
+        if (policy) privacy.append(policy);
+    } else privacy.append(el('p','Staff preview — no guest conversation or activity is recorded.'));
+    foot.append(privacy,form,tools,el('small',
         'AI may make mistakes. For urgent help, contact your host or emergency services. Please do not enter passwords or personal details.',
         'rsa-concierge-disclaimer'));
     d.append(top,log,foot);
@@ -4970,7 +5099,7 @@ function openConcierge() {
     },{once:true});
     document.body.append(d);
     conciergeDialog = d;
-    conciergeView = {log,input,send,clear};
+    conciergeView = {log,input,send,clear,saveHistory,handoff};
     d.showModal();
     paintConcierge();
     close.focus({preventScroll:true});
@@ -4985,7 +5114,7 @@ async function sendConciergeMessage(value) {
         .slice(-4)
         .map(m => ({role:m.role,text:m.text.slice(0,500)}));
     conciergeMessages.push({role:'user',text:message,links:[]});
-    // Keep only a short in-memory transcript; no localStorage or database writes.
+    // Keep only a short local transcript; server saves safe exchanges only after opt-in.
     if (conciergeMessages.length > 50) conciergeMessages.splice(0,conciergeMessages.length - 50);
     const epoch = conciergeEpoch;
     const context = conciergeContext;
@@ -4997,7 +5126,7 @@ async function sendConciergeMessage(value) {
     paintConcierge();
     try {
         const headers = {'Content-Type':'application/json',apikey:RSAINN_CONFIG.supabaseKey};
-        let body = {token,message,history};
+        let body = {token,message,history,save_history:conciergeSaveHistory,notice_version:CONCIERGE_HISTORY_NOTICE};
         if (owner) {
             const session = check(await db.auth.getSession()).session;
             if (!session?.access_token) throw Error('Staff session unavailable');
@@ -5017,14 +5146,18 @@ async function sendConciergeMessage(value) {
         } else if (!response.ok || !result?.success || typeof result.answer !== 'string') {
             conciergeMessages.push({role:'assistant',text:typeof result?.message === 'string'
                 ? result.message.slice(0,1000) : 'The concierge is temporarily unavailable. Please contact your host.',
-                links:[],sendable:false});
+                links:[],sendable:false,needsHost:true});
         } else {
             conciergeMessages.push({role:'assistant',text:result.answer.slice(0,2400),
-                links:Array.isArray(result.links) ? result.links.filter(conciergeRouteValid).slice(0,3) : []});
+                links:Array.isArray(result.links) ? result.links.filter(conciergeRouteValid).slice(0,3) : [],
+                needsHost:result.needs_host===true,
+                historyStatus:!owner && conciergeSaveHistory && result.history_saved!==true ? 'not_saved' : '',
+                handoff:result.handoff && typeof result.handoff.question==='string' && typeof result.handoff.answer==='string'
+                    ? {question:result.handoff.question.slice(0,1000),answer:result.handoff.answer.slice(0,2200)} : null});
         }
     } catch {
         if (valid()) conciergeMessages.push({role:'assistant',
-            text:'I could not connect right now. Please try again or contact your host.',links:[],sendable:false});
+            text:'I could not connect right now. Please try again or contact your host.',links:[],sendable:false,needsHost:true});
     } finally {
         clearTimeout(timer);
         if (valid()) {
@@ -5708,6 +5841,7 @@ async function load() {
             const previouslyCheckedIn = hasCheckedIn();
             if (previous && previous.property.slug !== data.property.slug) clearWeather();
             portal = data;
+            recordPortalVisit();
 
             if (previous && !previouslyCheckedIn && hasCheckedIn()) closeConfirmation();
             applyPortalView(saved);

@@ -11,6 +11,13 @@ let staffReady = false;
 let refreshing = false;
 let saving = false;
 let archiving = false;
+let activityStats = null;
+let activityDays = 30;
+let activityFetchedAt = 0;
+let activityLoading = false;
+let activityUnavailable = false;
+let activityDialog = null;
+
 
 const form = $('stayForm');
 
@@ -545,6 +552,171 @@ ${s.host_name_override || property(s).host_name || 'RSAinn'} Team`;
 }
 
 /* =========================================
+   PRIVATE STAFF CONCIERGE HISTORY AND ANALYTICS
+   ========================================= */
+
+const activityTopics = {
+    arrival:'Check-in & parking',departure:'Check-out & key return',
+    house_rules:'House Rules',appliances:'Appliances',wifi:'Wi-Fi',
+    explore:'Explore & recommendations',policies:'Policies',weather:'Weather',
+    host:'Host assistance',other:'Other questions'
+};
+function activityCount(value) {
+    const n=Number(value);
+    return Number.isFinite(n) && n>=0 ? Math.floor(n) : 0;
+}
+function activityDate(value) {
+    const at=new Date(value);
+    if (!Number.isFinite(at.getTime())) return 'Not recorded';
+    return new Intl.DateTimeFormat('en-ZA',{dateStyle:'medium',timeStyle:'short',timeZone:'Africa/Johannesburg'}).format(at)+' SAST';
+}
+async function fetchActivityStats(force=false) {
+    if (activityLoading || (!force && Date.now()-activityFetchedAt<60000)) return;
+    activityLoading=true;
+    activityFetchedAt=Date.now();
+    const days=activityDays;
+    try {
+        const data=checked(await db.rpc('rsainn_admin_portal_activity',{p_days:days}));
+        if (!data || !Array.isArray(data.stays) || !Array.isArray(data.topics)) throw Error('Activity unavailable');
+        if(days===activityDays){activityStats=data;activityUnavailable=false;}
+    } catch {
+        // The existing guest dashboard must remain usable if the migration
+        // has not yet run or analytics are temporarily unavailable.
+        if(days===activityDays){activityUnavailable=true;activityStats=null;}
+    } finally {activityLoading=false;}
+}
+function activityPanel() {
+    const root=$('records');
+    let panel=$('portalActivitySummary');
+    if(!panel){panel=node('section','');panel.id='portalActivitySummary';root.before(panel);}
+    panel.replaceChildren();
+    Object.assign(panel.style,{margin:'18px 0',padding:'16px',background:'#F4EFE6',borderRadius:'14px',border:'1px solid #D4AF37',color:'#0F2B26'});
+    panel.append(node('h2','Guest Portal Analytics'));
+    const tools=node('div','','toolbar');
+    for (const days of [7,30,90]) {
+        const b=button(days+' days',async()=>{
+            if(activityLoading)return;
+            activityDays=days;activityStats=null;
+            const request=fetchActivityStats(true);activityPanel();await request;
+            if(staffReady)render();
+        });
+        b.setAttribute('aria-pressed',String(days===activityDays));
+        if(days===activityDays)Object.assign(b.style,{background:'#D4AF37',color:'#0F2B26',border:'1px solid #D4AF37'});
+        tools.append(b);
+    }
+    const refreshButton=button('Refresh analytics',async()=>{
+        await fetchActivityStats(true);if(staffReady)render();
+    });
+    tools.append(refreshButton);
+    panel.append(tools);
+    if(!activityStats) {
+        panel.append(node('p',activityUnavailable?'Analytics are temporarily unavailable. Check the database setup or try again.':'Loading portal activity…'));
+        return;
+    }
+    const stats=activityStats;
+    const grid=node('div','');
+    Object.assign(grid.style,{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(130px,1fr))',gap:'10px',margin:'12px 0'});
+    for(const [label,value] of [
+        ['Portal opens',stats.visits],['Bookings with retained activity',stats.active_bookings],
+        ['AI answers',stats.questions],['Host referrals',stats.referrals],['WhatsApp draft opens',stats.handoffs]
+    ])grid.append(createStat(label,activityCount(value),'#1E433B'));
+    panel.append(grid,node('small','Recorded for the selected period (South African local dates). Portal opens count page loads, not unique people. Host referrals are AI recommendations; WhatsApp draft opens do not confirm a message was sent. Older booking-linked activity is removed after the retention period.'));
+    const topics=stats.topics.filter(t=>activityCount(t.count)>0);
+    if(topics.length){
+        panel.append(node('h3','Questions by topic'));
+        const highest=Math.max(...topics.map(t=>activityCount(t.count)),1);
+        for(const t of topics){
+            const row=node('div','');
+            Object.assign(row.style,{margin:'9px 0'});
+            const title=node('div',activityTopics[t.topic]||'Other questions');
+            const label=node('strong',String(activityCount(t.count)));
+            const head=node('div','');Object.assign(head.style,{display:'flex',justifyContent:'space-between',gap:'8px'});
+            head.append(title,label);
+            const meter=node('div','');Object.assign(meter.style,{height:'7px',background:'#DED8C9',borderRadius:'10px',marginTop:'5px',overflow:'hidden'});
+            const fill=node('div','');Object.assign(fill.style,{height:'100%',width:(100*activityCount(t.count)/highest)+'%',background:'#1E433B',borderRadius:'10px'});
+            meter.append(fill);row.append(head,meter);panel.append(row);
+        }
+    }
+}
+function activityForStay(s) {
+    const panel=node('div','','rsa-guest-activity');
+    Object.assign(panel.style,{border:'1px solid #D4AF3755',borderRadius:'12px',padding:'12px',margin:'10px 0 14px',background:'#F4EFE6',color:'#0F2B26'});
+    panel.append(node('strong','AI Concierge & portal activity'));
+    if(!activityStats){
+        panel.append(node('p',activityUnavailable?'Activity unavailable.':'Loading activity…'));
+        return panel;
+    }
+    const record=activityStats.stays.find(x=>x.stay_id===s.id);
+    if(!record){
+        panel.append(node('p','No retained activity recorded.'));
+        return panel;
+    }
+    const text=node('p',activityCount(record.visits)+' portal opens · '+activityCount(record.questions)+' AI answers · '+activityCount(record.referrals)+' host referrals · '+activityCount(record.handoffs)+' WhatsApp draft opens');
+    text.style.margin='6px 0';
+    panel.append(text,node('small','Last activity: '+activityDate(record.last_activity)));
+    if(activityCount(record.saved)>0){
+        const b=button('View conversation history ('+activityCount(record.saved)+')',()=>showActivityHistory(s));
+        Object.assign(b.style,{display:'block',marginTop:'10px',background:'#1E433B'});
+        panel.append(b);
+    } else panel.append(node('p','No saved messages. Guests can use AI without opting in to message history.'));
+    return panel;
+}
+function closeActivityHistory() {
+    if(activityDialog){activityDialog.remove();activityDialog=null;}
+}
+async function showActivityHistory(s) {
+    if(!staffReady)return;
+    closeActivityHistory();
+    const dialog=node('dialog','');
+    activityDialog=dialog;
+    dialog.setAttribute('aria-label','Saved AI Concierge conversation history');
+    Object.assign(dialog.style,{width:'min(680px, calc(100% - 32px))',maxHeight:'85vh',overflow:'auto',boxSizing:'border-box',padding:'20px',borderRadius:'16px',background:'#F4EFE6',color:'#0F2B26',border:'1px solid #D4AF37'});
+    const dismiss=button('Close',()=>closeActivityHistory());
+    const list=node('div','');
+    const status=node('p','Loading saved messages…');
+    status.setAttribute('role','status');
+    const more=button('Load older messages',()=>loadHistory(before));
+    more.hidden=true;
+    let before=null;
+    let loading=false;
+    dialog.append(node('h2','AI Concierge history'),node('p',[s.first_name,s.surname].filter(Boolean).join(' ')+' · '+(property(s).name||'')),
+        node('small','Only guest-authorised, privacy-filtered messages are shown. The portal removes retained history 30 days after check-out. Newest messages first.'),dismiss,status,list,more);
+    dialog.addEventListener('cancel',e=>{e.preventDefault();closeActivityHistory();});
+    document.body.append(dialog);
+    dialog.showModal();
+    async function loadHistory(cursor) {
+        if(loading || !staffReady || activityDialog!==dialog)return;
+        loading=true;
+        more.hidden=true;
+        status.textContent='Loading saved messages…';
+        try{
+            const data=checked(await db.rpc('rsainn_admin_concierge_history',{p_stay_id:s.id,p_before:cursor}));
+            if(!staffReady || activityDialog!==dialog)return;
+            const rows=Array.isArray(data?.messages)?data.messages:[];
+            if(!rows.length){
+                status.textContent=cursor?'No older messages.':data?.retention_expired?'The retention period has ended.':'No saved messages for this booking.';
+                return;
+            }
+            status.textContent='Saved guest conversations';
+            for(const m of rows){
+                const card=node('article','');
+                Object.assign(card.style,{border:'1px solid #D4AF3760',borderRadius:'12px',padding:'12px',margin:'10px 0',background:'#fff',color:'#0F2B26'});
+                const q=node('p',m.question||'');
+                const a=node('p',m.answer||'');
+                for(const x of [q,a])Object.assign(x.style,{whiteSpace:'pre-wrap',overflowWrap:'anywhere',margin:'5px 0 12px'});
+                card.append(node('small',activityDate(m.occurred_at)+' · '+(activityTopics[m.topic]||'Other')+(m.needs_host?' · Host referral':'')),
+                    node('strong','Guest'),q,node('strong','AI Concierge'),a);
+                list.append(card);
+            }
+            before=rows[rows.length-1].occurred_at;
+            more.hidden=rows.length<100;
+        }catch{if(activityDialog===dialog)status.textContent='Unable to load saved conversations. Please try again.';}
+        finally{loading=false;}
+    }
+    await loadHistory(null);
+}
+
+/* =========================================
    REFRESH GUEST RECORDS
    ========================================= */
 
@@ -569,6 +741,7 @@ async function refresh() {
 
         stays = records.filter(s => !s.archived_at);
 
+        await fetchActivityStats();
         render();
 
     } finally {
@@ -588,6 +761,7 @@ function render() {
     root.replaceChildren();
 
     renderArrivalSummary();
+    activityPanel();
 
     for (const s of stays) {
         if (s.archived_at) continue;
@@ -648,7 +822,7 @@ function render() {
 
         /* New arrival confirmation panel. */
 
-        r.append(renderArrivalStatus(s));
+        r.append(renderArrivalStatus(s),activityForStay(s));
 
         const bar = node('div', '', 'toolbar');
 
@@ -1053,6 +1227,8 @@ $('loginForm').onsubmit = action(async () => {
 
 $('logout').onclick = action(async () => {
     staffReady = false;
+    closeActivityHistory();
+    activityStats=null;
 
     checked(await db.auth.signOut());
 
