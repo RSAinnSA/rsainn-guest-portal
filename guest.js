@@ -623,7 +623,7 @@ function appendRSAinnFooter() {
         ['WhatsApp', 'https://wa.me/27678908034'],
         ['Email', 'mailto:info@rsainn.co.za'],
         ['Facebook', 'https://www.facebook.com/share/1G4zHQCf89/'],
-        ['Instagram', 'https://www.instagram.com/rsainn.holidaygetaways/']
+        ['Instagram', 'https://www.instagram.com/_rsainn_/']
     ]) {
         const a = link(label, url);
         if (a) {
