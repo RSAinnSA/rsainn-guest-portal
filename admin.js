@@ -344,6 +344,59 @@ function renderArrivalSummary() {
    INDIVIDUAL GUEST ARRIVAL STATUS
    ========================================= */
 
+function renderHouseRulesAcknowledgement(s) {
+    const row = node('div', '', 'house-rules-acknowledgement');
+    Object.assign(row.style, {
+        borderTop: '1px solid #D6D0C3',
+        paddingTop: '10px',
+        marginTop: '10px'
+    });
+
+    // Use only the acknowledgement saved against this stay in Supabase.
+    // A check-in by itself does not constitute acknowledgement.
+    const hasFields = Object.prototype.hasOwnProperty.call(s, 'house_rules_acknowledged_at') &&
+        Object.prototype.hasOwnProperty.call(s, 'house_rules_version');
+    const at = s.house_rules_acknowledged_at;
+    const version = typeof s.house_rules_version === 'string' ? s.house_rules_version.trim() : '';
+    const recorded = hasFields && !!at && Number.isFinite(Date.parse(at)) && !!version;
+
+    let label, detail, color;
+    if (recorded) {
+        label = '✓ House Rules acknowledged';
+        detail = 'Acknowledged: ' + formatConfirmationTime(at, s);
+        color = '#1E433B';
+    } else if (!hasFields) {
+        label = 'House Rules status unavailable';
+        detail = 'The acknowledgement fields have not been returned by the database.';
+        color = '#53665E';
+    } else if (at != null || version) {
+        label = '⚠ House Rules record incomplete';
+        detail = 'Please verify the acknowledgement in Supabase.';
+        color = '#8C1D18';
+    } else if (arrivalStatus(s) === 'pending') {
+        label = '◷ Awaiting House Rules acknowledgement';
+        detail = 'The guest must acknowledge the rules when confirming check-in.';
+        color = '#9A6700';
+    } else {
+        label = 'No House Rules acknowledgement recorded';
+        detail = 'This stay has no saved acknowledgement.';
+        color = '#9A6700';
+    }
+
+    const heading = node('strong', label);
+    Object.assign(heading.style, {display:'block', fontSize:'14px', color});
+    const description = node('p', detail);
+    Object.assign(description.style, {fontSize:'13px', color:'#1E433B', margin:'6px 0 0'});
+    row.append(heading, description);
+
+    if (recorded) {
+        const rulesVersion = node('small', 'Rules version: ' + version);
+        Object.assign(rulesVersion.style, {display:'block',fontSize:'12px',color:'#53665E',marginTop:'4px',overflowWrap:'anywhere'});
+        row.append(rulesVersion);
+    }
+    return row;
+}
+
 function renderArrivalStatus(s) {
     const status = arrivalStatus(s);
 
@@ -415,6 +468,8 @@ function renderArrivalStatus(s) {
 
         panel.append(pending);
     }
+
+    panel.append(renderHouseRulesAcknowledgement(s));
 
     if (status === 'issue_reported') {
         panel.style.border = '1px solid #8C1D18';
