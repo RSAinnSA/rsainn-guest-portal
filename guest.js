@@ -4682,6 +4682,11 @@ function showCheckInSuccess(status, issue) {
    ========================================= */
 
 let conciergeLauncher = null;
+let conciergeDock = null;
+let conciergeFloatingButton = null;
+let conciergeWelcome = null;
+let conciergeWelcomeTimer = null;
+let conciergeWelcomeSeen = false;
 let conciergeDialog = null;
 let conciergeView = null;
 let conciergeContext = '';
@@ -4720,7 +4725,7 @@ function installConciergeStyles() {
     const style = el('style');
     style.id = 'rsa-concierge-styles';
     style.textContent = `
-        header.rsa-concierge-header {padding-inline-end:clamp(105px,31vw,138px)}
+        header.rsa-concierge-header {padding-inline-end:clamp(120px,38vw,154px)}
         .rsa-concierge-launch {
             position:absolute;top:50%;right:12px;transform:translateY(-50%);
             display:inline-flex;align-items:center;justify-content:center;gap:6px;
@@ -4730,9 +4735,45 @@ function installConciergeStyles() {
             box-shadow:0 2px 10px #0002;white-space:nowrap;cursor:pointer;z-index:3;
         }
         .rsa-concierge-launch .rsa-concierge-spark {font-size:17px;color:#D4AF37;line-height:1}
-        .rsa-concierge-launch.rsa-concierge-fallback {
-            position:fixed;right:12px;left:auto;top:auto;bottom:85px;transform:none
+        .rsa-concierge-launch .rsa-concierge-launch-copy {display:flex;flex-direction:column;text-align:left;gap:3px}
+        .rsa-concierge-launch .rsa-concierge-hint {font:400 10px/1.2 Montserrat,Arial,sans-serif;color:#e8d6a0;letter-spacing:0}
+        .rsa-concierge-dock {
+            position:fixed;right:max(16px,env(safe-area-inset-right,0px));
+            bottom:calc(90px + env(safe-area-inset-bottom,0px));
+            z-index:20;display:flex;flex-direction:column;align-items:flex-end;gap:10px;
+            max-width:calc(100vw - 32px);pointer-events:none;
         }
+        body:has(#nav[hidden]) .rsa-concierge-dock {bottom:calc(18px + env(safe-area-inset-bottom,0px))}
+        /* Let guests scroll the last action or footer link above the floating control. */
+        body:has(.rsa-concierge-dock) #main {padding-bottom:calc(166px + env(safe-area-inset-bottom,0px))}
+        body:has(#nav[hidden]):has(.rsa-concierge-dock) #main {padding-bottom:calc(92px + env(safe-area-inset-bottom,0px))}
+        .rsa-concierge-dock button {pointer-events:auto;box-sizing:border-box}
+        .rsa-concierge-float {
+            display:grid;place-items:center;width:56px;height:56px;padding:0;margin:0;
+            border:1.5px solid #D4AF37;border-radius:50%;background:#0F2B26;color:#efd17a;
+            box-shadow:0 4px 17px #0f2b2640;cursor:pointer;flex:none;
+        }
+        .rsa-concierge-float svg {display:block;width:29px;height:29px;overflow:visible}
+        .rsa-concierge-welcome {
+            display:flex;align-items:flex-start;gap:2px;max-width:min(268px,calc(100vw - 34px));
+            background:#F4EFE6;color:#0F2B26;border:1px solid #D4AF37;border-radius:14px;
+            padding:9px 9px 9px 12px;box-shadow:0 4px 17px #0f2b2626;pointer-events:auto;
+        }
+        .rsa-concierge-welcome[hidden]{display:none!important}
+        .rsa-concierge-welcome .rsa-concierge-welcome-open {
+            background:transparent;color:#0F2B26;text-align:left;border:0;border-radius:7px;
+            margin:0;padding:3px 0;min-width:0;white-space:normal;
+            font:500 12px/1.45 Montserrat,Arial,sans-serif;
+        }
+        .rsa-concierge-welcome-open strong {display:block;font-size:13px;margin-bottom:2px;color:#0F2B26}
+        .rsa-concierge-welcome .rsa-concierge-welcome-dismiss {
+            display:grid;place-items:center;width:32px;min-width:32px;height:32px;
+            padding:0;margin:0;background:transparent;color:#53665E;border:0;border-radius:50%;
+            font:400 21px/1 Arial,sans-serif;
+        }
+        .rsa-concierge-launch:focus-visible,.rsa-concierge-dock button:focus-visible {outline:2px solid #D4AF37;outline-offset:3px}
+        @media(hover:hover){.rsa-concierge-float:hover{background:#1E433B}}
+        @media(max-height:440px){.rsa-concierge-welcome{display:none}.rsa-concierge-float{width:48px;height:48px}}
         dialog.rsa-concierge-dialog {
             position:fixed;inset:auto 14px 14px auto;margin:0;
             width:420px;max-width:calc(100vw - 28px);
@@ -4827,6 +4868,8 @@ function installConciergeStyles() {
         @media(max-width:360px) {
             .rsa-concierge-launch {right:8px;padding:8px;font-size:11px;gap:4px}
             .rsa-concierge-launch .rsa-concierge-spark {font-size:15px}
+            .rsa-concierge-launch .rsa-concierge-hint {font-size:9px}
+            .rsa-concierge-float {width:52px;height:52px}
         }
         @media(max-height:450px) {
             dialog.rsa-concierge-dialog {height:95dvh;max-height:95dvh}
@@ -4837,7 +4880,71 @@ function installConciergeStyles() {
     document.head.append(style);
 }
 
+function hideConciergeWelcome() {
+    clearTimeout(conciergeWelcomeTimer);
+    conciergeWelcomeTimer = null;
+    conciergeWelcomeSeen = true;
+    if (conciergeWelcome) conciergeWelcome.hidden = true;
+}
+
+function conciergeChatIcon() {
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns, 'svg');
+    for (const [key,value] of Object.entries({viewBox:'0 0 24 24',fill:'none',stroke:'currentColor','stroke-width':'1.65','stroke-linecap':'round','stroke-linejoin':'round','aria-hidden':'true',focusable:'false'})) svg.setAttribute(key,value);
+    // Original RSAinn conversation icon, with a small concierge sparkle.
+    for (const d of ['M16.5 6H6a3 3 0 0 0-3 3v6a3 3 0 0 0 3 3h1v3l4-3h6a3 3 0 0 0 3-3v-3','M7 11h6M7 14h9','M19 2v6M16 5h6']) {
+        const path = document.createElementNS(ns,'path');
+        path.setAttribute('d',d);
+        svg.append(path);
+    }
+    return svg;
+}
+
+function ensureFloatingConcierge() {
+    if (conciergeDock?.isConnected) return;
+    const dock = el('div',null,'rsa-concierge-dock');
+    dock.id = 'rsa-concierge-dock';
+    const floating = el('button',null,'rsa-concierge-float');
+    floating.id = 'rsa-concierge-float';
+    floating.type = 'button';
+    floating.setAttribute('aria-label','Ask RSAinn AI Concierge');
+    floating.setAttribute('aria-haspopup','dialog');
+    floating.title = 'Ask RSAinn AI Concierge';
+    floating.append(conciergeChatIcon());
+    floating.onclick = () => openConcierge(floating);
+
+    const welcome = el('div',null,'rsa-concierge-welcome');
+    welcome.hidden = conciergeWelcomeSeen;
+    const invitation = el('button',null,'rsa-concierge-welcome-open');
+    invitation.type = 'button';
+    invitation.setAttribute('aria-haspopup','dialog');
+    invitation.append(el('strong','Hi! I’m your AI Concierge'),el('span','Ask me about your stay, house rules or things to do.'));
+    invitation.onclick = () => openConcierge(floating);
+    const dismiss = el('button','×','rsa-concierge-welcome-dismiss');
+    dismiss.type = 'button';
+    dismiss.setAttribute('aria-label','Dismiss concierge welcome');
+    dismiss.onclick = () => {hideConciergeWelcome();floating.focus({preventScroll:true});};
+    welcome.append(invitation,dismiss);
+    dock.append(welcome,floating);
+    document.body.append(dock);
+    conciergeDock = dock;
+    conciergeFloatingButton = floating;
+    conciergeWelcome = welcome;
+    if (!conciergeWelcomeSeen) {
+        conciergeWelcomeTimer = setTimeout(() => {
+            // Never hide a control while it has keyboard focus.
+            if (welcome.contains?.(document.activeElement)) return;
+            hideConciergeWelcome();
+        },15000);
+    }
+}
+
 function removeConciergeLauncher() {
+    hideConciergeWelcome();
+    conciergeDock?.remove();
+    conciergeDock = null;
+    conciergeFloatingButton = null;
+    conciergeWelcome = null;
     if (conciergeLauncher) conciergeLauncher.remove();
     conciergeLauncher = null;
     if (conciergeHeader) {
@@ -4878,7 +4985,10 @@ function syncConcierge() {
         clearConcierge(false);
         conciergeContext = context;
     }
+    ensureFloatingConcierge();
     if (conciergeLauncher?.isConnected) return;
+    const header = document.querySelector('header');
+    if (!header) return; // The floating control remains available without a header.
     const button = el('button',null,'rsa-concierge-launch');
     button.id = 'rsa-concierge-launch';
     button.type = 'button';
@@ -4886,19 +4996,15 @@ function syncConcierge() {
     button.setAttribute('aria-label','Open RSAinn AI Guest Concierge');
     const spark = el('span','\u2726','rsa-concierge-spark');
     spark.setAttribute('aria-hidden','true');
-    button.append(spark,el('span','AI Concierge'));
-    button.onclick = openConcierge;
-    const header = document.querySelector('header');
-    if (header) {
-        conciergeHeader = header;
-        conciergeOldPosition = header.style.position;
-        if (getComputedStyle(header).position === 'static') header.style.position = 'relative';
-        header.classList.add('rsa-concierge-header');
-        header.append(button);
-    } else {
-        button.classList.add('rsa-concierge-fallback');
-        document.body.append(button);
-    }
+    const copy = el('span',null,'rsa-concierge-launch-copy');
+    copy.append(el('span','AI Concierge'),el('span','Ask about your stay','rsa-concierge-hint'));
+    button.append(spark,copy);
+    button.onclick = () => openConcierge(button);
+    conciergeHeader = header;
+    conciergeOldPosition = header.style.position;
+    if (getComputedStyle(header).position === 'static') header.style.position = 'relative';
+    header.classList.add('rsa-concierge-header');
+    header.append(button);
     conciergeLauncher = button;
 }
 
@@ -5079,11 +5185,13 @@ function paintConcierge() {
     log.scrollTop = log.scrollHeight;
 }
 
-function openConcierge() {
+function openConcierge(trigger = null) {
     if (!portal || isExpired(portal)) return;
     if (confirmationDialog?.isConnected || galleryViewer || main.querySelector('dialog[open]')) return;
     syncConcierge();
     if (conciergeDialog?.open) return;
+    hideConciergeWelcome();
+    const returnFocus = trigger?.isConnected ? trigger : conciergeLauncher || conciergeFloatingButton;
     const d = el('dialog',null,'rsa-concierge-dialog');
     d.id = 'rsa-concierge-dialog';
     d.setAttribute('aria-labelledby','rsa-concierge-heading');
@@ -5171,7 +5279,7 @@ function openConcierge() {
             conciergeView = null;
         }
         d.remove();
-        if (dismissed && conciergeLauncher?.isConnected) conciergeLauncher.focus({preventScroll:true});
+        if (dismissed && returnFocus?.isConnected) returnFocus.focus({preventScroll:true});
     },{once:true});
     document.body.append(d);
     conciergeDialog = d;
