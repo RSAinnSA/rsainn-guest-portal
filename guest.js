@@ -645,30 +645,111 @@ let galleryViewer = null;
 function closeGalleryViewer() {
     if (galleryViewer) galleryViewer.close();
 }
-function renderNavigation() {
-    nav.replaceChildren();
-    for (
-        const [t, icon, label] of [
-            ['home', '\u2302', 'Home'],
-            ['stay', '\u25a3', 'Stay'],
-            ['explore', '\u25c7', 'Explore'],
-            ['info', '\u24d8', 'Info']
+function installNavigationStyles() {
+    if (document.getElementById('rsa-navigation-styles')) return;
+    const style = el('style');
+    style.id = 'rsa-navigation-styles';
+    style.textContent = `
+        #nav.rsa-guest-navigation {
+            box-sizing:border-box;
+            background:linear-gradient(180deg,#14342e 0%,#0f2b26 100%);
+            border-top:1px solid rgba(212,175,55,.65);
+            box-shadow:0 -5px 20px rgba(15,43,38,.16);
+            gap:5px;
+            padding:7px max(8px,env(safe-area-inset-right,0px)) calc(7px + env(safe-area-inset-bottom,0px)) max(8px,env(safe-area-inset-left,0px));
+            align-items:stretch;
+        }
+        #nav.rsa-guest-navigation[hidden] {display:none!important}
+        #nav.rsa-guest-navigation .rsa-nav-button {
+            box-sizing:border-box;
+            display:flex; flex:1 1 0; min-width:0; max-width:190px;
+            flex-direction:column; align-items:center; justify-content:center; gap:4px;
+            min-height:62px; margin:0; padding:6px 3px;
+            border:1px solid transparent; border-radius:14px;
+            background:transparent; color:#f4efe6; box-shadow:none;
+            font:600 clamp(11px,3.2vw,13px)/1.25 Montserrat,Arial,sans-serif;
+            cursor:pointer; -webkit-tap-highlight-color:transparent;
+            transition:background-color .15s ease,color .15s ease,border-color .15s ease;
+        }
+        #nav.rsa-guest-navigation .rsa-nav-icon {
+            display:block; width:25px; height:25px; flex:none; overflow:visible;
+        }
+        #nav.rsa-guest-navigation .rsa-nav-label {
+            display:block; font:inherit; color:inherit; white-space:nowrap;
+        }
+        #nav.rsa-guest-navigation .rsa-nav-button[aria-current="page"] {
+            background:#1e433b; color:#efd17a; border:1px solid rgba(212,175,55,.62);
+            box-shadow:inset 0 1px 0 rgba(244,239,230,.08);
+        }
+        #nav.rsa-guest-navigation .rsa-nav-button:focus-visible {
+            outline:2px solid #efd17a; outline-offset:2px;
+        }
+        @media(hover:hover) {
+            #nav.rsa-guest-navigation .rsa-nav-button:not([aria-current="page"]):hover {
+                background:rgba(244,239,230,.09); color:#fff;
+            }
+        }
+        @media(prefers-reduced-motion:reduce) {
+            #nav.rsa-guest-navigation .rsa-nav-button {transition:none}
+        }
+    `;
+    document.head.append(style);
+}
+
+function navigationIcon(key) {
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('class', 'rsa-nav-icon');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('stroke', 'currentColor');
+    svg.setAttribute('stroke-width', '1.7');
+    svg.setAttribute('stroke-linecap', 'round');
+    svg.setAttribute('stroke-linejoin', 'round');
+    svg.setAttribute('aria-hidden', 'true');
+    svg.setAttribute('focusable', 'false');
+    const icons = {
+        home: [
+            'M3 10.5 12 3l9 7.5',
+            'M5.5 9v11.5h13V9',
+            'M10 20.5v-7h4v7'
+        ],
+        stay: [
+            'M3 5v15M21 20v-8',
+            'M3 16h18M3 12h18v4',
+            'M5 12V8h6v4M11 12V8h5a3 3 0 0 1 3 3v1'
+        ],
+        explore: [
+            'M12 2.8a9.2 9.2 0 1 0 0 18.4 9.2 9.2 0 0 0 0-18.4Z',
+            'm15.8 8.2-2.2 5.4-5.4 2.2 2.2-5.4 5.4-2.2Z'
+        ],
+        info: [
+            'M12 2.8a9.2 9.2 0 1 0 0 18.4 9.2 9.2 0 0 0 0-18.4Z',
+            'M12 10.8v5.5M12 7.5v.2'
         ]
-    ) {
-        const b = el('button');
+    };
+    for (const d of icons[key]) {
+        const path = document.createElementNS(ns, 'path');
+        path.setAttribute('d', d);
+        svg.append(path);
+    }
+    return svg;
+}
 
-        b.append(
-            el('span', icon),
-            document.createTextNode(label)
-        );
-
-        b.setAttribute(
-            'aria-current',
-            tab === t ? 'page' : 'false'
-        );
-
+function renderNavigation() {
+    installNavigationStyles();
+    nav.classList.add('rsa-guest-navigation');
+    nav.setAttribute('aria-label', 'Guest portal navigation');
+    nav.replaceChildren();
+    for (const [t, label] of [
+        ['home', 'Home'], ['stay', 'Stay'],
+        ['explore', 'Explore'], ['info', 'Info']
+    ]) {
+        const b = el('button', null, 'rsa-nav-button');
+        b.type = 'button';
+        b.append(navigationIcon(t), el('span', label, 'rsa-nav-label'));
+        b.setAttribute('aria-current', tab === t ? 'page' : 'false');
         b.onclick = () => go(t);
-
         nav.append(b);
     }
 }
