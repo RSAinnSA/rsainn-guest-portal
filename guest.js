@@ -204,15 +204,15 @@ function paintWeatherDetails() {
         root.append(el('h3','Plan your day')); const sun = el('div',null,'weather-sun'); sun.append(metric('Sunrise',day.sunrise || 'Unavailable'),metric('Sunset',day.sunset || 'Unavailable')); root.append(sun);
         if (day.uv_index >= 3) root.append(el('p','Forecast UV index: '+fmt(day.uv_index)+'. Use sunscreen, protective clothing and shade.','weather-advice'));
     }
-    root.append(el('small','Data retrieved: '+new Intl.DateTimeFormat('en-GB',{timeZone:'Africa/Johannesburg',dateStyle:'medium',timeStyle:'short'}).format(new Date(state.fetched_at))+' SAST'+(state.stale || Date.now() >= Date.parse(state.expires_at) ? ' (cached)' : ''),'weather-note'),el('small','Forecasts may change. Check local warnings and lifeguard advice before swimming or outdoor activities.','weather-note'));
-    const credit = el('a','Weather data by WeatherAPI.com','weather-detail-credit'); credit.href='https://www.weatherapi.com/'; credit.target='_blank'; credit.rel='noopener noreferrer'; root.append(credit);
+    root.append(el('small','Data retrieved: '+new Intl.DateTimeFormat('en-GB',{timeZone:'Africa/Johannesburg',dateStyle:'medium',timeStyle:'short'}).format(new Date(state.fetched_at))+' SAST'+(state.stale || Date.now() >= Date.parse(state.expires_at) ? ' (cached)' : ''),'weather-note'),el('small','Check local warnings and lifeguard advice before swimming or outdoor activities.','weather-note'));
+    root.append(weatherProviderNotice());
 }
 
 function paintWeather() {
     paintWeatherDetails();
     const pill = main.querySelector('.hero-weather');
     if (!pill) return;
-    const credit = main.querySelector('.page-weather-credit');
+    const credit = main.querySelector('.hero-weather-credit');
     const state = weatherState;
     const w = state?.weather;
     if (!portal || isExpired(portal) || state?.slug !== portal.property.slug ||
@@ -503,19 +503,105 @@ function welcomeImage(root) {
     pill.hidden = true;
     frame.append(pill);
     root.append(frame);
-appendStayStatus(root);
+    appendStayStatus(root);
+    const credit = weatherProviderNotice('hero-weather-credit');
+    credit.hidden = true;
+    root.append(credit);
     queueMicrotask(refreshWeather);
     if (h?.image_url) bindMedia(frame, 'hero');
 }
-function appendWeatherCredit() {
-    if (!main.querySelector('.hero-weather')) return;
-    const attribution = el('a', 'Weather data by WeatherAPI.com', 'page-weather-credit');
-    attribution.href = 'https://www.weatherapi.com/';
-    attribution.target = '_blank';
-    attribution.rel = 'noopener noreferrer';
-    attribution.hidden = true;
-    const footer = el('footer', null, 'page-weather-footer');
-    footer.append(attribution);
+/* =========================================
+   WEATHER ATTRIBUTION & RSAINN FOOTER
+   ========================================= */
+function weatherProviderNotice(extraClass = '') {
+    const notice = el('aside', null, 'rsa-weather-notice' + (extraClass ? ' ' + extraClass : ''));
+    notice.setAttribute('aria-label', 'Weather data source and forecast notice');
+    notice.append(
+        el('strong', 'Weather data by WeatherAPI.com'),
+        el('p', 'Weather is provided for general information only. Forecasts and conditions are uncertain and may be inaccurate for your location or time. Do not rely on them alone for personal safety, aviation, marine navigation, emergency planning or other safety-critical decisions. Consult official meteorological services and relevant authorities.')
+    );
+    return notice;
+}
+
+function installRSAinnFooterStyles() {
+    if (document.getElementById('rsa-footer-styles')) return;
+    const style = el('style');
+    style.id = 'rsa-footer-styles';
+    style.textContent = `
+        .rsa-weather-notice {
+            box-sizing:border-box; color:inherit; margin:12px 0;
+            padding:10px 12px; border-left:2px solid #b49542;
+            font:inherit; font-size:12px; line-height:1.5; text-align:left;
+        }
+        .rsa-weather-notice[hidden] {display:none!important}
+        .rsa-weather-notice strong {display:block;font-size:12px;font-weight:600}
+        .rsa-weather-notice p {margin:4px 0 0;font-size:12px;line-height:1.5;color:inherit}
+        footer.rsa-brand-footer {
+            box-sizing:border-box; margin:24px 0 14px; padding:25px 16px 18px;
+            background:linear-gradient(155deg,#1e433b 0%,#0f2b26 50%,#091f1a 100%);
+            color:#f4efe6; border:1px solid #b4954259; border-radius:18px;
+            text-align:center; color-scheme:dark;
+        }
+        .rsa-brand-footer .rsa-footer-name {
+            font-family:"Playfair Display",Georgia,serif;
+            color:#e5c56b; font-size:clamp(20px,4.5vw,28px); line-height:1.22;
+            font-weight:700; margin:0 0 6px;
+        }
+        .rsa-brand-footer .rsa-footer-tagline {
+            margin:0; color:#f4efe6; font-size:13px; letter-spacing:.06em;
+        }
+        .rsa-brand-footer .rsa-footer-links {
+            border-top:1px solid #b4954259; padding-top:16px; margin-top:17px;
+            display:flex; flex-wrap:wrap; align-items:center; justify-content:center;
+            gap:8px 12px; min-width:0;
+        }
+        .rsa-brand-footer .rsa-footer-link {
+            display:inline-flex; align-items:center; justify-content:center;
+            min-height:44px; max-width:100%; box-sizing:border-box;
+            padding:8px 12px; border:1px solid #d4af375e; border-radius:9px;
+            background:transparent; color:#e5c56b; font-size:13px;
+            font-weight:600; text-decoration:none; line-height:1.35; overflow-wrap:anywhere;
+        }
+        .rsa-brand-footer .rsa-footer-link:hover,
+        .rsa-brand-footer .rsa-footer-link:focus-visible {
+            color:#fff3d0; background:#ffffff12; border-color:#e5c56b;
+        }
+        .rsa-brand-footer .rsa-footer-copy {
+            margin:17px 0 0; color:#d5ddd6; font-size:11px; line-height:1.45;
+        }
+        @media (max-width:420px) {
+            footer.rsa-brand-footer {padding:22px 12px 16px}
+            .rsa-brand-footer .rsa-footer-links {gap:8px}
+            .rsa-brand-footer .rsa-footer-link {font-size:12px;padding:8px 10px}
+        }
+    `;
+    document.head.append(style);
+}
+
+function appendRSAinnFooter() {
+    installRSAinnFooterStyles();
+    const footer = el('footer', null, 'rsa-brand-footer');
+    footer.setAttribute('aria-label', 'RSAinn Holiday Getaways');
+    footer.append(
+        el('h2', 'RSAinn Holiday Getaways', 'rsa-footer-name'),
+        el('p', 'Your South Coast Escape', 'rsa-footer-tagline')
+    );
+    const links = el('div', null, 'rsa-footer-links');
+    for (const [label, url] of [
+        ['Website & bookings', 'https://rsainn.co.za/'],
+        ['WhatsApp RSAinn', 'https://wa.me/27678908034'],
+        ['Email us', 'mailto:info@rsainn.co.za'],
+        ['Facebook', 'https://www.facebook.com/share/1G4zHQCf89/'],
+        ['Instagram', 'https://www.instagram.com/rsainn.holidaygetaways/'],
+        ['Business information', new URL('contact-business.html', location.href).href]
+    ]) {
+        const a = link(label, url);
+        if (a) {
+            a.className = 'rsa-footer-link';
+            links.append(a);
+        }
+    }
+    footer.append(links, el('p', '\u00a9 ' + new Date().getFullYear() + ' RSAinn Holiday Getaways', 'rsa-footer-copy'));
     main.append(footer);
     paintWeather();
 }
@@ -3668,16 +3754,7 @@ function renderArrival() {
         main.append(section(s));
     }
 
-    const promo = el('article', null, 'promo');
-
-    addLink(
-        promo,
-        'Visit rsainn.co.za',
-        'https://rsainn.co.za'
-    );
-
-    main.append(promo);
-    appendWeatherCredit();
+    appendRSAinnFooter();
 }
 
 /* =========================================
@@ -5062,21 +5139,7 @@ function render() {
         }
     }
 
-    const promo = el('article', null, 'promo');
-
-    promo.append(
-        el('h2', 'Discover more with RSAinn'),
-        el('p', 'Plan your next South Coast escape.')
-    );
-
-    addLink(
-        promo,
-        'Visit rsainn.co.za',
-        'https://rsainn.co.za'
-    );
-
-    main.append(promo);
-    appendWeatherCredit();
+    appendRSAinnFooter();
 
     renderNavigation();
 }
