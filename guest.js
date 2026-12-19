@@ -583,11 +583,12 @@ function installRSAinnFooterStyles() {
             background:transparent; box-shadow:none; color:inherit; text-align:center;
         }
         .rsa-brand-footer .rsa-footer-links {
-            display:grid; grid-template-columns:repeat(3,minmax(0,1fr));
+            display:grid; grid-template-columns:repeat(6,minmax(0,1fr));
             align-items:center; gap:0 4px; margin:0 auto; padding:0;
             max-width:560px;
         }
         .rsa-brand-footer .rsa-footer-link {
+            grid-column:span 2;
             display:flex; align-items:center; justify-content:center;
             min-height:38px; min-width:0; padding:5px 3px; margin:0;
             color:inherit; background:transparent; border:0; box-shadow:none;
@@ -595,13 +596,18 @@ function installRSAinnFooterStyles() {
             text-decoration:underline; text-underline-offset:3px;
             text-decoration-color:#b4954280; overflow-wrap:anywhere;
         }
+        .rsa-brand-footer .rsa-footer-link:nth-child(4) {grid-column:2 / span 2}
+        .rsa-brand-footer .rsa-footer-link:nth-child(5) {grid-column:4 / span 2}
         .rsa-brand-footer .rsa-footer-link:hover,
         .rsa-brand-footer .rsa-footer-link:focus-visible {text-decoration-color:currentColor}
         .rsa-brand-footer .rsa-footer-copy {
             margin:8px 0 0; color:inherit; font-size:11px; line-height:1.45; font-weight:400;
         }
         @media (min-width:640px) {
-            .rsa-brand-footer .rsa-footer-links {grid-template-columns:repeat(6,minmax(0,1fr));max-width:700px}
+            .rsa-brand-footer .rsa-footer-links {grid-template-columns:repeat(5,minmax(0,1fr));max-width:700px}
+            .rsa-brand-footer .rsa-footer-link,
+            .rsa-brand-footer .rsa-footer-link:nth-child(4),
+            .rsa-brand-footer .rsa-footer-link:nth-child(5) {grid-column:auto}
         }
     `;
     document.head.append(style);
@@ -617,8 +623,7 @@ function appendRSAinnFooter() {
         ['WhatsApp', 'https://wa.me/27678908034'],
         ['Email', 'mailto:info@rsainn.co.za'],
         ['Facebook', 'https://www.facebook.com/share/1G4zHQCf89/'],
-        ['Instagram', 'https://www.instagram.com/rsainn.holidaygetaways/'],
-        ['Business info', new URL('contact-business.html', location.href).href]
+        ['Instagram', 'https://www.instagram.com/rsainn.holidaygetaways/']
     ]) {
         const a = link(label, url);
         if (a) {
