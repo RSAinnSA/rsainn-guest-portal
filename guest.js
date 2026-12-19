@@ -3313,6 +3313,141 @@ function renderExploreRecommendation(a) {
     return card;
 }
 
+
+/* RSAinn House Rules: versioned acknowledgement, shared by the Stay section
+   and the check-in dialog. Update the database rules version when changing
+   the acknowledgement wording. */
+const HOUSE_RULES_VERSION = '2026-12-19-v1';
+const HOUSE_RULES_SHORT = [
+    ['Quiet hours: 22:00–07:00', 'Respect our neighbours. Keep noise to a minimum and do not play music during quiet hours.'],
+    ['No parties or events', 'Parties, events and disruptive gatherings are not permitted.'],
+    ['Guests and children', 'Only booked guests may stay overnight. Children must be supervised by a responsible adult, especially near balconies, the pool and communal areas.'],
+    ['Pool safety', 'Use of the pool is at your own risk. Children must be supervised at all times. No glass or running around the pool.'],
+    ['No smoking or vaping inside', 'Use designated outdoor areas only.'],
+    ['Allocated parking', 'Park only in your allocated bay; do not block other vehicles.']
+];
+
+function houseRulesList() {
+    const driftsands = /drift[\s-]*sands/i.test(String(portal?.property?.slug || '') + ' ' + String(portal?.property?.name || ''));
+    return [
+        ...HOUSE_RULES_SHORT,
+        ['Maximum occupancy', driftsands ? 'A maximum of 6 guests, including children and infants, is permitted at any time.' : 'Do not exceed the accommodation’s approved guest capacity.'],
+        ['Check-in and check-out', 'Check-in: ' + String(portal?.guest?.check_in_time || '14:00').slice(0,5) + '. Check-out: ' + String(portal?.guest?.check_out_time || '10:00').slice(0,5) + '. Early check-in or late check-out is subject to availability, must be arranged with the host and may incur an additional fee.'],
+        ['No pets', 'Pets are not permitted on the property or in the apartment.'],
+        ['Cleanliness and property care', 'Keep the apartment clean and tidy. Additional cleaning is available on request at an additional charge. Treat furniture, fittings and equipment with care.'],
+        ['Damage and breakages', 'Guests are responsible for any breakages, damage or loss during their stay. Please report damage or maintenance concerns promptly to your host.'],
+        ['Keys, remotes and security', 'Keep keys and remotes safe and return them as instructed at departure. A replacement fee will be charged for lost keys or remotes. Lock doors and close windows when leaving.'],
+        ['Braai and gas equipment', 'Use the Weber gas braai safely and responsibly and turn off the gas after use. Do not move the braai. Use wood or charcoal only in designated communal braai areas.'],
+        ['Beach and ocean access', 'The beach and ocean can be dangerous. Swim at your own risk, follow local warnings and do not assume a lifeguard is on duty. Supervise children at all times.'],
+        ['Compliance', 'Failure to comply with these rules may result in additional charges or termination of your stay without refund.']
+    ];
+}
+
+function isHouseRulesSection(s) {
+    return s?.tab === 'stay' && (
+        ['houserules','rules','guestpoliciesandhouserules'].includes(String(s.section_key || '').toLowerCase().replace(/[^a-z0-9]/g,'')) ||
+        /^(guest policies\s*(?:&|and)\s*)?house rules$/i.test(String(s.title || '').trim())
+    );
+}
+
+function installHouseRulesStyles() {
+    if (document.getElementById('rsa-house-rules-styles')) return;
+    const style = el('style');
+    style.id = 'rsa-house-rules-styles';
+    style.textContent = `
+        .rsa-rules-list {list-style:none;margin:14px 0;padding:0;border:1px solid #b4954260;border-radius:13px;overflow:hidden}
+        .rsa-rules-list li {display:grid;grid-template-columns:18px minmax(0,1fr);gap:9px;padding:11px 12px;margin:0;text-align:left;line-height:1.45}
+        .rsa-rules-list li+li {border-top:1px solid #b4954233}
+        .rsa-rules-list strong {display:block;font-size:14px;color:inherit}
+        .rsa-rules-list p {font-size:13px;margin:3px 0 0;color:inherit;line-height:1.55}
+        .rsa-rule-mark {font-weight:700;color:#a17a21}
+        .rsa-rules-status {padding:12px 14px;margin:12px 0;border:1px solid #b4954266;border-radius:12px;background:#d4af3710;color:inherit}
+        .rsa-rules-status strong {display:block}
+        .rsa-rules-status p {margin:5px 0 0;font-size:12px;line-height:1.5}
+        .rsa-rules-dialog .rsa-rules-check {display:flex;align-items:flex-start;gap:12px;text-align:left;padding:14px 12px;border:1px solid #b4954277;border-radius:12px;background:#fff;color:#0f2b26;cursor:pointer;font-size:14px;line-height:1.45;font-weight:600}
+        .rsa-rules-check input {flex:none;width:22px;height:22px;margin:0;accent-color:#1e433b}
+        .rsa-rules-dialog .rsa-rules-full {margin:10px 0;padding:10px 12px;background:#fff;color:#0f2b26;border:1px solid #b4954244;box-shadow:none}
+        .rsa-rules-dialog .rsa-rules-full summary {text-align:left}
+        .rsa-rules-dialog .rsa-rules-list {margin:10px 0}
+        .rsa-rules-dialog .rsa-rules-list li {padding:8px 9px}
+        .rsa-rules-dialog .rsa-rules-list p {font-size:12px}
+        .rsa-rules-dialog button:disabled {opacity:.52;cursor:not-allowed!important}
+    `;
+    document.head.append(style);
+}
+
+function houseRulesItems(rules) {
+    const list = el('ul', null, 'rsa-rules-list');
+    for (const [title, text] of rules) {
+        const row = el('li');
+        const mark = el('span', '\u2022', 'rsa-rule-mark');
+        mark.setAttribute('aria-hidden','true');
+        const copy = el('div');
+        copy.append(el('strong',title), el('p',text));
+        row.append(mark, copy);
+        list.append(row);
+    }
+    return list;
+}
+
+function renderHouseRules(root, s) {
+    installHouseRulesStyles();
+    const guest = portal.guest;
+    const status = el('div',null,'rsa-rules-status');
+    const ackAt = Date.parse(guest.house_rules_acknowledged_at || '');
+    if (owner) {
+        status.append(el('strong','House Rules acknowledgement'),el('p','Staff preview — guests must acknowledge the rules when confirming check-in.'));
+    } else if (Number.isFinite(ackAt)) {
+        const date = new Intl.DateTimeFormat('en-ZA', {dateStyle:'long',timeStyle:'short',timeZone:'Africa/Johannesburg'}).format(new Date(ackAt));
+        status.append(el('strong','\u2713 House Rules acknowledged'),el('p','Confirmed: ' + date + ' SAST'));
+    } else {
+        status.append(el('strong','House Rules'),el('p',hasCheckedIn() ? 'No recorded acknowledgement for this stay. Please respect the rules below.' : 'Please acknowledge the rules when confirming check-in.'));
+    }
+    root.append(status, el('p',s.subtitle || 'A few important rules to help everyone enjoy a peaceful and safe stay.'),houseRulesItems(houseRulesList()));
+    if (s.content) root.append(el('p',s.content));
+    if (s.image_url) image(root,s.image_url,s.title);
+    if (!s.builtIn) {
+        const photoAnchor = el('div');
+        root.append(photoAnchor);
+        bindMedia(root,'section',s.section_key,photoAnchor);
+    }
+    if (s.action_url) addLink(root,s.action_label || 'View full house rules',s.action_url);
+}
+
+function showHouseRulesAcknowledgement(status, issue, dialog, feedback) {
+    if (confirming || owner || !portal || hasCheckedIn() || confirmationDialog !== dialog) return;
+    if (isExpired(portal)) {showExpiredPortal();return;}
+    installHouseRulesStyles();
+    const previous = [...dialog.children];
+    dialog.classList.add('rsa-rules-dialog');
+    feedback.textContent = '';
+    const heading = el('h2','House Rules');
+    const short = houseRulesItems(HOUSE_RULES_SHORT);
+    const full = el('details',null,'rsa-rules-full');
+    full.append(el('summary','Read all House Rules'),houseRulesItems(houseRulesList().slice(HOUSE_RULES_SHORT.length)));
+    const label = el('label',null,'rsa-rules-check');
+    const ack = el('input');
+    ack.type = 'checkbox';
+    ack.id = 'rsa-house-rules-ack';
+    ack.required = true;
+    ack.checked = false;
+    // The explicit acknowledgement includes both the summary and the expandable full rules.
+    label.append(ack,el('span','I have read and agree to follow the House Rules and will ensure that everyone in my booking respects them.'));
+    const submit = styledButton('Acknowledge & complete check-in',() => submitCheckIn(status,issue,dialog,feedback,ack));
+    function sync() {
+        submit.disabled = confirming || !ack.checked;
+    }
+    ack.onchange = sync;
+    const back = styledButton('Back',() => {
+        if (confirming) return;
+        dialog.classList.remove('rsa-rules-dialog');
+        dialog.replaceChildren(...previous);
+        feedback.textContent = '';
+    },true);
+    dialog.replaceChildren(heading,el('p','Before completing check-in, please review and acknowledge these important rules.'),short,full,label,submit,back,feedback);
+    sync();
+}
+
 function section(s) {
     const d = el('details');
 
@@ -3321,6 +3456,11 @@ function section(s) {
     const summary = el('summary', s.title);
     d.append(summary);
     bindSectionHistory(d,summary);
+
+    if (isHouseRulesSection(s)) {
+        renderHouseRules(d,s);
+        return d;
+    }
 
     if (s.tab === 'stay' && s.section_key === 'check-out') {
         renderCheckoutSection(d,s);
@@ -3481,8 +3621,8 @@ function section(s) {
 
             [
                 'Where can I find the house rules?',
-                'The applicable guest policies, house rules and other important information are available under Policies.',
-                'info', 'policies'
+                'Read the House Rules under Stay. Other guest policies are available under Info.',
+                'stay', portal.sections.find(isHouseRulesSection)?.section_key || 'house-rules'
             ],
 
             [
@@ -4022,12 +4162,7 @@ function showCheckInConfirmation() {
 
     const successButton = styledButton(
         '\u2713 Checked in \u2013 Everything is in order',
-        () => submitCheckIn(
-            'confirmed',
-            null,
-            dialog,
-            feedback
-        )
+        () => showHouseRulesAcknowledgement('confirmed',null,dialog,feedback)
     );
 
     const issueButton = styledButton(
@@ -4127,12 +4262,7 @@ function showIssueForm(dialog, actions, feedback) {
 
         styledButton(
             'Save issue and continue',
-            () => submitCheckIn(
-                'issue_reported',
-                issue.value,
-                dialog,
-                feedback
-            )
+            () => showHouseRulesAcknowledgement('issue_reported',issue.value,dialog,feedback)
         ),
 
         styledButton(
@@ -4156,14 +4286,19 @@ async function submitCheckIn(
     status,
     issue,
     dialog,
-    feedback
+    feedback,
+    acknowledgement
 ) {
     if (
         confirming ||
         owner ||
         !portal ||
-        hasCheckedIn()
+        hasCheckedIn() || confirmationDialog !== dialog
     ) return;
+    if (!acknowledgement || acknowledgement.checked !== true || acknowledgement !== dialog.querySelector('#rsa-house-rules-ack')) {
+        feedback.textContent = 'Please acknowledge the House Rules to complete check-in.';
+        return;
+    }
 
     if (isExpired(portal)) {
         showExpiredPortal();
@@ -4178,6 +4313,7 @@ async function submitCheckIn(
     }
 
     confirming = true;
+    acknowledgement.disabled = true;
     let confirmationSaved = false;
 
     const buttons = [
@@ -4198,7 +4334,9 @@ async function submitCheckIn(
                 {
                     p_token: token,
                     p_status: status,
-                    p_issue: issue || null
+                    p_issue: issue || null,
+                    p_house_rules_acknowledged: true,
+                    p_house_rules_version: HOUSE_RULES_VERSION
                 }
             )
         );
@@ -4216,6 +4354,11 @@ async function submitCheckIn(
             ) {
                 closeConfirmation();
                 fail(message);
+                return;
+            }
+
+            if (message === 'Please review and acknowledge the current House Rules before confirming check-in.') {
+                feedback.textContent = message + ' Please refresh this page and try again.';
                 return;
             }
 
@@ -4311,6 +4454,7 @@ async function submitCheckIn(
         for (const b of buttons) {
             b.disabled = false;
         }
+        acknowledgement.disabled = false;
         if (confirmationSaved && portal && !hasCheckedIn() && !isExpired(portal)) {
             void load();
         }
@@ -5241,12 +5385,10 @@ function render() {
             }[tab])
         );
 
-        for (
-            const s of portal.sections.filter(
-                s => s.tab === tab
-            )
-        ) {
-            main.append(section(s));
+        const tabSections = portal.sections.filter(s => s.tab === tab);
+        for (const s of tabSections) main.append(section(s));
+        if (tab === 'stay' && !tabSections.some(isHouseRulesSection)) {
+            main.append(section({tab:'stay',section_key:'house-rules',title:'House Rules',builtIn:true}));
         }
     }
 
