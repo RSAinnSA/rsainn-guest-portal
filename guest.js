@@ -4786,7 +4786,9 @@ function conciergeRouteValid(route) {
     if (!route || !portal || isExpired(portal) || typeof route.key !== 'string'
         || typeof route.tab !== 'string' || !['home','stay','info','explore'].includes(route.tab)) return false;
     const found = portal.sections.some(s => s.tab === route.tab && s.section_key === route.key && s.visible !== false);
-    if (!found) return false;
+    const builtInRules = hasCheckedIn() && route.tab === 'stay' && route.key === 'house-rules'
+        && !portal.sections.some(s => s.visible !== false && isHouseRulesSection(s));
+    if (!found && !builtInRules) return false;
     if (!hasCheckedIn() && !arrivalKeys.includes(route.key) && !['contact','emergency','emergency-info','emergency-information'].includes(route.key)) return false;
     if (route.appliance_id != null) {
         return hasCheckedIn() && route.tab === 'stay' && route.key === 'appliances'
