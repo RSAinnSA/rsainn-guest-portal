@@ -212,14 +212,12 @@ function paintWeather() {
     paintWeatherDetails();
     const pill = main.querySelector('.hero-weather');
     if (!pill) return;
-    const credit = main.querySelector('.hero-weather-credit');
     const state = weatherState;
     const w = state?.weather;
     if (!portal || isExpired(portal) || state?.slug !== portal.property.slug ||
         !Number.isFinite(w?.current?.temperature) ||
         Date.now() - Date.parse(state.fetched_at) > 60 * 60 * 1000) {
         pill.hidden = true;
-        if (credit) credit.hidden = true;
         return;
     }
     const today = new Intl.DateTimeFormat('en-CA', {
@@ -242,9 +240,8 @@ function paintWeather() {
         pill.append(el('span', '\u00b7', 'weather-separator'), el('span', `${day.rain_chance}% rain`));
     }
     if (stale) pill.append(el('span', 'Updated earlier', 'weather-stale'));
-    pill.title = `${w.current.condition || 'Weather'} \u00b7 Today's rain probability \u00b7 WeatherAPI.com`;
+    pill.title = `${w.current.condition || 'Weather'} \u00b7 Today's rain probability`;
     pill.hidden = false;
-    if (credit) credit.hidden = false;
 }
 
 async function refreshWeather() {
@@ -497,30 +494,61 @@ function welcomeImage(root) {
     const overlay = el('div', null, 'hero-overlay');
     overlay.append(el('small', 'YOUR SOUTH COAST ESCAPE'), el('h1', greeting(), 'hero-greeting'), el('p', portal.property.name + (portal.property.name === 'Driftsands 108' ? ' \u2013 Uvongo Beach' : '')));
     frame.append(overlay);
-    const clickable = hasCheckedIn() && portal.sections.some(s => s.tab === 'info' && s.section_key === 'weather');
+    const checkedIn = hasCheckedIn();
+    const weatherAvailable = checkedIn && portal.sections.some(s => s.tab === 'info' && s.section_key === 'weather');
+    const clickable = weatherAvailable || !checkedIn;
     const pill = el(clickable ? 'button' : 'div', null, 'hero-weather');
-    if (clickable) { pill.type = 'button'; pill.onclick = () => go('info', 'weather'); pill.setAttribute('aria-label', 'Open weather forecast'); }
+    if (clickable) {
+        pill.type = 'button';
+        pill.onclick = () => {
+            if (!portal || isExpired(portal)) return;
+            if (hasCheckedIn()) go('info', 'weather');
+            else showArrivalWeather();
+        };
+        pill.setAttribute('aria-label', 'Open weather forecast');
+    }
     pill.hidden = true;
     frame.append(pill);
     root.append(frame);
     appendStayStatus(root);
-    const credit = weatherProviderNotice('hero-weather-credit');
-    credit.hidden = true;
-    root.append(credit);
     queueMicrotask(refreshWeather);
     if (h?.image_url) bindMedia(frame, 'hero');
 }
 /* =========================================
    WEATHER ATTRIBUTION & RSAINN FOOTER
    ========================================= */
-function weatherProviderNotice(extraClass = '') {
-    const notice = el('aside', null, 'rsa-weather-notice' + (extraClass ? ' ' + extraClass : ''));
+const RSA_WEATHER_DISCLAIMER = 'Weather is provided for general information only. Forecasts and conditions are uncertain and may be inaccurate for your location or time. Do not rely on them alone for personal safety, aviation, marine navigation, emergency planning or other safety-critical decisions. Consult official meteorological services and relevant authorities.';
+
+function weatherProviderNotice() {
+    const notice = el('aside', null, 'rsa-weather-notice');
     notice.setAttribute('aria-label', 'Weather data source and forecast notice');
     notice.append(
         el('strong', 'Weather data by WeatherAPI.com'),
-        el('p', 'Weather is provided for general information only. Forecasts and conditions are uncertain and may be inaccurate for your location or time. Do not rely on them alone for personal safety, aviation, marine navigation, emergency planning or other safety-critical decisions. Consult official meteorological services and relevant authorities.')
+        el('p', RSA_WEATHER_DISCLAIMER)
     );
     return notice;
+}
+
+// Before check-in, the guest may view only the same weather information
+// already available from the Home badge. The Info tab remains locked.
+function showArrivalWeather() {
+    if (!portal || isExpired(portal) || hasCheckedIn() ||
+        main.querySelector('.rsa-weather-dialog')) return;
+    const dialog = el('dialog', null, 'rsa-weather-dialog');
+    dialog.setAttribute('aria-label', 'Local Weather');
+    const close = el('button', 'Close', 'rsa-weather-dialog-close');
+    close.type = 'button';
+    close.onclick = () => dialog.close();
+    dialog.addEventListener('close', () => dialog.remove(), {once:true});
+    dialog.append(
+        el('h2', 'Local Weather'),
+        el('div', 'Loading weather...', 'weather-details'),
+        close
+    );
+    main.append(dialog);
+    dialog.showModal();
+    paintWeatherDetails();
+    void refreshWeather();
 }
 
 function installRSAinnFooterStyles() {
@@ -529,50 +557,51 @@ function installRSAinnFooterStyles() {
     style.id = 'rsa-footer-styles';
     style.textContent = `
         .rsa-weather-notice {
-            box-sizing:border-box; color:inherit; margin:12px 0;
-            padding:10px 12px; border-left:2px solid #b49542;
-            font:inherit; font-size:12px; line-height:1.5; text-align:left;
+            margin:10px 0; color:inherit; font-size:12px; line-height:1.5; text-align:left;
         }
-        .rsa-weather-notice[hidden] {display:none!important}
         .rsa-weather-notice strong {display:block;font-size:12px;font-weight:600}
         .rsa-weather-notice p {margin:4px 0 0;font-size:12px;line-height:1.5;color:inherit}
+        dialog.rsa-weather-dialog {
+            box-sizing:border-box; margin:auto; text-align:left;
+            width:calc(100% - 32px); max-width:390px; max-height:80vh;
+            overflow-y:auto; padding:20px; border:1px solid #b49542;
+            border-radius:14px; background:#f4efe6; color:#0f2b26;
+            box-shadow:0 16px 50px #0006; color-scheme:light;
+        }
+        dialog.rsa-weather-dialog:not([open]) {display:none}
+        dialog.rsa-weather-dialog::backdrop {background:#0008}
+        .rsa-weather-dialog h2 {margin:0 0 10px;font-size:21px;color:inherit}
+        .rsa-weather-dialog .rsa-weather-notice,
+        .rsa-weather-dialog .rsa-weather-notice p {font-size:12px;line-height:1.55}
+        .rsa-weather-dialog .rsa-weather-dialog-close {
+            display:block; width:100%; margin:14px 0 0; padding:11px 12px;
+            background:#0f2b26; color:#f4efe6; border:0; border-radius:9px;
+        }
         footer.rsa-brand-footer {
-            box-sizing:border-box; margin:24px 0 14px; padding:25px 16px 18px;
-            background:linear-gradient(155deg,#1e433b 0%,#0f2b26 50%,#091f1a 100%);
-            color:#f4efe6; border:1px solid #b4954259; border-radius:18px;
-            text-align:center; color-scheme:dark;
-        }
-        .rsa-brand-footer .rsa-footer-name {
-            font-family:"Playfair Display",Georgia,serif;
-            color:#e5c56b; font-size:clamp(20px,4.5vw,28px); line-height:1.22;
-            font-weight:700; margin:0 0 6px;
-        }
-        .rsa-brand-footer .rsa-footer-tagline {
-            margin:0; color:#f4efe6; font-size:13px; letter-spacing:.06em;
+            box-sizing:border-box; margin:22px 0 8px; padding:10px 0 6px;
+            border:0; border-top:1px solid #b4954275; border-radius:0;
+            background:transparent; box-shadow:none; color:inherit; text-align:center;
         }
         .rsa-brand-footer .rsa-footer-links {
-            border-top:1px solid #b4954259; padding-top:16px; margin-top:17px;
-            display:flex; flex-wrap:wrap; align-items:center; justify-content:center;
-            gap:8px 12px; min-width:0;
+            display:grid; grid-template-columns:repeat(3,minmax(0,1fr));
+            align-items:center; gap:0 4px; margin:0 auto; padding:0;
+            max-width:560px;
         }
         .rsa-brand-footer .rsa-footer-link {
-            display:inline-flex; align-items:center; justify-content:center;
-            min-height:44px; max-width:100%; box-sizing:border-box;
-            padding:8px 12px; border:1px solid #d4af375e; border-radius:9px;
-            background:transparent; color:#e5c56b; font-size:13px;
-            font-weight:600; text-decoration:none; line-height:1.35; overflow-wrap:anywhere;
+            display:flex; align-items:center; justify-content:center;
+            min-height:38px; min-width:0; padding:5px 3px; margin:0;
+            color:inherit; background:transparent; border:0; box-shadow:none;
+            font-size:12px; font-weight:500; line-height:1.35; text-align:center;
+            text-decoration:underline; text-underline-offset:3px;
+            text-decoration-color:#b4954280; overflow-wrap:anywhere;
         }
         .rsa-brand-footer .rsa-footer-link:hover,
-        .rsa-brand-footer .rsa-footer-link:focus-visible {
-            color:#fff3d0; background:#ffffff12; border-color:#e5c56b;
-        }
+        .rsa-brand-footer .rsa-footer-link:focus-visible {text-decoration-color:currentColor}
         .rsa-brand-footer .rsa-footer-copy {
-            margin:17px 0 0; color:#d5ddd6; font-size:11px; line-height:1.45;
+            margin:8px 0 0; color:inherit; font-size:11px; line-height:1.45; font-weight:400;
         }
-        @media (max-width:420px) {
-            footer.rsa-brand-footer {padding:22px 12px 16px}
-            .rsa-brand-footer .rsa-footer-links {gap:8px}
-            .rsa-brand-footer .rsa-footer-link {font-size:12px;padding:8px 10px}
+        @media (min-width:640px) {
+            .rsa-brand-footer .rsa-footer-links {grid-template-columns:repeat(6,minmax(0,1fr));max-width:700px}
         }
     `;
     document.head.append(style);
@@ -582,18 +611,14 @@ function appendRSAinnFooter() {
     installRSAinnFooterStyles();
     const footer = el('footer', null, 'rsa-brand-footer');
     footer.setAttribute('aria-label', 'RSAinn Holiday Getaways');
-    footer.append(
-        el('h2', 'RSAinn Holiday Getaways', 'rsa-footer-name'),
-        el('p', 'Your South Coast Escape', 'rsa-footer-tagline')
-    );
     const links = el('div', null, 'rsa-footer-links');
     for (const [label, url] of [
-        ['Website & bookings', 'https://rsainn.co.za/'],
-        ['WhatsApp RSAinn', 'https://wa.me/27678908034'],
-        ['Email us', 'mailto:info@rsainn.co.za'],
+        ['Website', 'https://rsainn.co.za/'],
+        ['WhatsApp', 'https://wa.me/27678908034'],
+        ['Email', 'mailto:info@rsainn.co.za'],
         ['Facebook', 'https://www.facebook.com/share/1G4zHQCf89/'],
         ['Instagram', 'https://www.instagram.com/rsainn.holidaygetaways/'],
-        ['Business information', new URL('contact-business.html', location.href).href]
+        ['Business info', new URL('contact-business.html', location.href).href]
     ]) {
         const a = link(label, url);
         if (a) {
